@@ -1,5 +1,5 @@
 import { ROOMS, UNITS } from '../defs.ts';
-import { canAfford, defaultDeploy, supplyMax } from '../tower.ts';
+import { canAfford, defaultDeploy } from '../tower.ts';
 import { unitLocked } from '../tech.ts';
 import type { World } from '../world.ts';
 
@@ -21,7 +21,7 @@ export function productionSystem(w: World, dt: number): void {
       else if (!r.job && r.train) {
         const u = UNITS[r.train];
         if (u.requires && unitLocked(w, t.team, r.train)) r.waiting = 'tech';
-        else if (w.supplyUsed(t) + u.supply > supplyMax(t)) r.waiting = 'supply';
+        else if (w.supplyUsed(t) + u.supply > w.supplyCap(t)) r.waiting = 'supply';
         else {
           // Held-back resources only block a unit that needs that resource.
           const free = {

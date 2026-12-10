@@ -1,6 +1,7 @@
 /** The only way to change the world. Player input, AI and (later) the network all come through here. */
 import { roomLocked, unitLocked } from './tech.ts';
-import { ECON, ROOMS, TRADE, UNITS, type Cost } from './defs.ts';
+import { ECON, OUTPOST, ROOMS, TOWER, TRADE, UNITS, type Cost } from './defs.ts';
+import { cellIndex, inMap, sectorOf, siteAt } from './map.ts';
 import { tradeOffer } from './systems/explore.ts';
 import { buildCost, canAfford, defaultDeploy, groupOf, placeRoom, placementError, removalError, removeRoom, roomAt } from './tower.ts';
 import type { Command, CommandResult, Room } from './types.ts';
@@ -28,6 +29,34 @@ export function applyCommand(w: World, cmd: Command): CommandResult {
     home.bank.minerals += offer.minerals;
     return { ok: true, gained: { minerals: offer.minerals, gas: 0 } };
   }
+  if (cmd.type === 'sendTo') {
+    if (!w.map || !inMap(w.map, cmd.s, cmd.row)) return fail('No such sector');
+    let n = 0;
+    for (const u of w.units) {
+      if (u.team !== cmd.team || u.home === null || u.order !== 'garrison' || u.crossing) continue;
+      u.order = 'goto';
+      u.dest = { s: cmd.s, row: cmd.row };
+      n++;
+    }
+    return n ? { ok: true } : fail('No units at home');
+  }
+  if (cmd.type === 'found') {
+    const m = w.map;
+    if (!m || !inMap(m, cmd.s, cmd.row)) return fail('No such sector');
+    const cell = { s: cmd.s, row: cmd.row };
+    const site = siteAt(m, cmd.s, cmd.row)!;
+    if (!m.explored[cellIndex(m, cmd.s, cmd.row)] || !site.discovered) return fail('Explore that sector first');
+    if (w.towers.some((t) => t.row === cmd.row && sectorOf(t.x + TOWER.cols / 2) === cmd.s)) return fail('There is already a tower there');
+    if (!OUTPOST.on.includes(site.kind)) return fail('Can’t build there');
+    if ((site.kind === 'cache' || site.kind === 'survivors') && !site.claimed) return fail('Something is still there: reach its centre first');
+    if (!w.units.some((u) => u.team === cmd.team && u.hp > 0 && !u.crossing && u.row === cmd.row && sectorOf(u.x) === cmd.s)) return fail('One of your units must be standing there');
+    const bank = w.tower(cmd.team).bank;
+    if (!canAfford(bank, OUTPOST.cost)) return fail('Not enough minerals');
+    bank.minerals -= OUTPOST.cost.minerals;
+    bank.gas -= OUTPOST.cost.gas;
+    w.addOutpost(cmd.team, cell);
+    return { ok: true };
+  }
   if (cmd.type === 'keepPlaying') {
     if (!w.map || w.winner !== cmd.team || cmd.team !== 0) return fail('Nothing to continue');
     w.keepPlaying();
@@ -36,7 +65,12 @@ export function applyCommand(w: World, cmd: Command): CommandResult {
   const t = cmd.tower == null ? w.towers.find((x) => x.team === cmd.team && x.kind === 'main') : w.towerById(cmd.tower);
   if (!t) return fail(cmd.tower == null ? 'No such team' : 'No such tower');
   if (t.team !== cmd.team) return fail('Not your tower');
-  if (t.kind === 'main' && !t.rooms.some((r) => r.def === 'core')) return fail('That tower has fallen');
+  if ((t.kind === 'main' || t.kind === 'outpost') && !t.rooms.some((r) => r.def === 'core')) return fail('That tower has fallen');
+  if (cmd.type === 'setRally') {
+    if (!w.map || !inMap(w.map, cmd.s, cmd.row)) return fail('No such sector');
+    t.rally = { s: cmd.s, row: cmd.row };
+    return { ok: true };
+  }
 
   switch (cmd.type) {
     case 'build': {

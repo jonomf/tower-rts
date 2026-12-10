@@ -164,7 +164,7 @@ Answered 2026-11-14: "dig it, go P4". No changes requested; the detailed questio
 
 ## P6: the country map (Jono, 2026-11-15: "we should be able to make multiple tower bases" and "we want a full 2D map,
 ## not just left/right. Stuff to find scattered around.") This replaces E1 (strip) and softens E2 (winning no longer ends).
-Proposal, **waiting for Jono's answer on M1** before any code:
+**Jono answered (2026-11-15): side-view grid; orders by tapping a sector.** So M1 is settled as written below.
 - M1 Shape (the open question): keep the side view. The map becomes a **grid of sectors** (about 9 wide x 7 deep, home in
   the middle). Every row is an east-west road drawn side-on exactly as now; every sector also has a path north and
   south. You look at one sector row at a time; a **Map sheet** (the 2-D grid with fog) replaces the sector strip and

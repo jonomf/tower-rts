@@ -6,12 +6,12 @@
 import { ECON, MAX_MERGE, MERGE_MULT, ROOMS, TOWER, type Cost, type RoomId } from './defs.ts';
 import type { Deploy, Front, Room, RoomInstId, Side, Team, Tower, TowerId } from './types.ts';
 
-export type TowerPlacement = { x: number; front: Front; coreCol: number };
+export type TowerPlacement = { x: number; front: Front; coreCol: number; row?: number };
 
 export function createTower(id: TowerId, team: Team, at: TowerPlacement): Tower {
   const grid: (RoomInstId | null)[][] = [];
   for (let f = 0; f < TOWER.floors; f++) grid.push(new Array<RoomInstId | null>(TOWER.cols).fill(null));
-  return { id, team, ...at, kind: 'main', posture: 'army', bank: { ...ECON.startBank }, rooms: [], grid, income: { minerals: 0, gas: 0 } };
+  return { id, team, ...at, row: at.row ?? 0, rally: null, kind: 'main', posture: 'army', bank: { ...ECON.startBank }, rooms: [], grid, income: { minerals: 0, gas: 0 } };
 }
 
 /** World x of a tower's face. */

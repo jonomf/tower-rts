@@ -20,7 +20,7 @@ export function defenseSystem(w: World, dt: number): void {
       for (const side of openSidesAt(t, r.col, r.floor)) {
         const face = faceOf(t, side);
         for (const u of w.units) {
-          if (!hostile(t.team, u.team) || u.hp <= 0 || UNITS[u.def].air !== tur.hitsAir) continue;
+          if (!hostile(t.team, u.team) || u.hp <= 0 || u.row !== t.row || u.crossing || UNITS[u.def].air !== tur.hitsAir) continue;
           const dist = Math.abs(u.x - face);
           if (dist <= tur.range && dist < bestDist) {
             best = u;
@@ -32,7 +32,7 @@ export function defenseSystem(w: World, dt: number): void {
       if (!best) continue;
       best.hp -= tur.damage;
       r.cooldown = tur.cooldown;
-      w.effects.push({ kind: 'shot', tick: w.tick, team: t.team, fx: bestFace, falt: r.floor + 0.5, tx: best.x, talt: best.alt, room: null });
+      w.effects.push({ kind: 'shot', tick: w.tick, row: t.row, team: t.team, fx: bestFace, falt: r.floor + 0.5, tx: best.x, talt: best.alt, room: null });
     }
   }
 }

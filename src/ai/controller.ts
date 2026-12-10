@@ -4,7 +4,7 @@
  */
 import { ROOMS, TOWER, type RoomId } from '../sim/defs.ts';
 import { Rng } from '../sim/rng.ts';
-import { buildCost, canAfford, placementError, roomAt, supplyMax } from '../sim/tower.ts';
+import { buildCost, canAfford, placementError, roomAt } from '../sim/tower.ts';
 import type { Team, Tower } from '../sim/types.ts';
 import type { World } from '../sim/world.ts';
 import type { AiLevel, AiScript, ArmyOrder, BuildAction, Cond, Where } from './types.ts';
@@ -112,6 +112,7 @@ export class AiController {
     if (tapEvery > 0 && w.tick > 0 && w.tick % tapEvery === 0) {
       for (const r of [...t.rooms]) if (r.buffer >= 1) w.issue({ type: 'collect', team: this.team, col: r.col, floor: r.floor });
     }
+    this.rally(w, t);
     if (this.rng.next() >= HESITATE) this.decide(w, t);
     this.reconcileTrainers(w, t);
   }
@@ -127,7 +128,7 @@ export class AiController {
         continue;
       }
       if ('until' in a) {
-        const site = w.map && siteAt(w.map, sectorOf(t.x + TOWER.cols / 2));
+        const site = w.map && siteAt(w.map, sectorOf(t.x + TOWER.cols / 2), t.row);
         if (site && !site.discovered) return;
         this.step++;
         continue;
@@ -176,7 +177,7 @@ export class AiController {
 
   private holds(w: World, t: Tower, c: Cond): boolean {
     if ('supplyCapped' in c)
-      return w.supplyUsed(this.team) + 2 > supplyMax(t) && !t.rooms.some((r) => r.def === 'quarters' && !r.built);
+      return w.supplyUsed(this.team) + 2 > w.supplyCap(t) && !t.rooms.some((r) => r.def === 'quarters' && !r.built);
     if ('garrisonOver' in c) return w.units.filter((u) => u.team === this.team && u.order === 'garrison').length > c.garrisonOver;
     return t.bank.minerals > c.bankOver;
   }
@@ -186,14 +187,40 @@ export class AiController {
       w.issue({ type: 'recall', team: this.team });
       return;
     }
-    let dir: 1 | -1 = o === 'sendLeft' ? -1 : 1;
     if (o === 'assault' && w.map) {
-      const m = w.map;
-      const target = m.sites.find((s) => s.kind === 'stronghold' && s.discovered);
-      const explored = (side: number) => m.explored.filter((e, i) => e && Math.sign(i - m.radius) === side).length;
-      dir = target ? (target.sector < 0 ? -1 : 1) : explored(-1) < explored(1) ? -1 : 1;
+      const goal = this.objective(w);
+      if (goal) w.issue({ type: 'sendTo', team: this.team, s: goal.s, row: goal.row });
+      return;
     }
-    w.issue({ type: 'sendGarrison', team: this.team, dir });
+    w.issue({ type: 'sendGarrison', team: this.team, dir: o === 'sendLeft' ? -1 : 1 });
+  }
+
+  /**
+   * Where an Expedition bot wants its army: the Stronghold once found, else the nearest sector it hasn't explored
+   * (ties: lowest index, so it is deterministic).
+   */
+  private objective(w: World): { s: number; row: number } | null {
+    const m = w.map;
+    if (!m) return null;
+    const found = m.sites.find((s) => s.kind === 'stronghold' && s.discovered);
+    if (found) return { s: found.sector, row: found.row };
+    let best: { s: number; row: number } | null = null;
+    let bestD = Infinity;
+    m.sites.forEach((site, i) => {
+      const d = Math.abs(site.sector) + Math.abs(site.row);
+      if (!m.explored[i] && d < bestD) {
+        best = { s: site.sector, row: site.row };
+        bestD = d;
+      }
+    });
+    return best;
+  }
+
+  /** Keep the tower's rally point on the objective, so rooms on Deploy: Rally feed the exploration. */
+  private rally(w: World, t: Tower): void {
+    if (this.team !== 0 || !w.map) return;
+    const goal = this.objective(w);
+    if (goal && (t.rally?.s !== goal.s || t.rally?.row !== goal.row)) w.issue({ type: 'setRally', team: this.team, s: goal.s, row: goal.row });
   }
 
   private build(w: World, a: BuildAction, cell: Cell): void {

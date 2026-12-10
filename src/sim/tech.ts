@@ -8,7 +8,7 @@ import type { World } from './world.ts';
 
 export function hasRoom(w: World, team: Team, def: RoomId): boolean {
   if (w.options.freeTech) return true;
-  return w.towers.some((t) => t.team === team && t.kind !== 'camp' && t.kind !== 'trader' && t.rooms.some((r) => r.def === def && r.built));
+  return w.towers.some((t) => t.team === team && (t.kind === 'main' || t.kind === 'outpost') && t.rooms.some((r) => r.def === def && r.built));
 }
 
 /** The first required room the team lacks, or null when everything is unlocked. */
