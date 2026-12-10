@@ -4,10 +4,24 @@ import { ECON, OUTPOST, ROOMS, TOWER, TRADE, UNITS, type Cost } from './defs.ts'
 import { cellIndex, inMap, sectorOf, siteAt } from './map.ts';
 import { tradeOffer } from './systems/explore.ts';
 import { buildCost, canAfford, defaultDeploy, groupOf, placeRoom, placementError, removalError, removeRoom, roomAt } from './tower.ts';
-import type { Command, CommandResult, Room } from './types.ts';
+import type { Cell, Command, CommandResult, Room, Team } from './types.ts';
 import type { World } from './world.ts';
 
 const fail = (reason: string): CommandResult => ({ ok: false, reason });
+
+/** Why an Outpost can't be founded in a sector right now (null if it can). Also used by the map sheet. */
+export function foundError(w: World, team: Team, c: Cell): string | null {
+  const m = w.map;
+  if (!m || !inMap(m, c.s, c.row)) return 'No such sector';
+  const site = siteAt(m, c.s, c.row)!;
+  if (!m.explored[cellIndex(m, c.s, c.row)] || !site.discovered) return 'Explore that sector first';
+  if (w.towers.some((t) => t.row === c.row && sectorOf(t.x + TOWER.cols / 2) === c.s)) return 'There is already a tower there';
+  if (!OUTPOST.on.includes(site.kind)) return 'Can’t build there';
+  if ((site.kind === 'cache' || site.kind === 'survivors') && !site.claimed) return 'Something is still there: reach its centre first';
+  if (!w.units.some((u) => u.team === team && u.hp > 0 && !u.crossing && u.row === c.row && sectorOf(u.x) === c.s)) return 'One of your units must be standing there';
+  if (!canAfford(w.tower(team).bank, OUTPOST.cost)) return 'Not enough minerals';
+  return null;
+}
 
 /** Cost of a production room's unfinished job (refunded when the job is dropped). */
 const jobRefund = (r: Room): Cost => (r.job ? { ...UNITS[r.job.unit].cost } : { minerals: 0, gas: 0 });
@@ -41,20 +55,12 @@ export function applyCommand(w: World, cmd: Command): CommandResult {
     return n ? { ok: true } : fail('No units at home');
   }
   if (cmd.type === 'found') {
-    const m = w.map;
-    if (!m || !inMap(m, cmd.s, cmd.row)) return fail('No such sector');
-    const cell = { s: cmd.s, row: cmd.row };
-    const site = siteAt(m, cmd.s, cmd.row)!;
-    if (!m.explored[cellIndex(m, cmd.s, cmd.row)] || !site.discovered) return fail('Explore that sector first');
-    if (w.towers.some((t) => t.row === cmd.row && sectorOf(t.x + TOWER.cols / 2) === cmd.s)) return fail('There is already a tower there');
-    if (!OUTPOST.on.includes(site.kind)) return fail('Can’t build there');
-    if ((site.kind === 'cache' || site.kind === 'survivors') && !site.claimed) return fail('Something is still there: reach its centre first');
-    if (!w.units.some((u) => u.team === cmd.team && u.hp > 0 && !u.crossing && u.row === cmd.row && sectorOf(u.x) === cmd.s)) return fail('One of your units must be standing there');
+    const err = foundError(w, cmd.team, { s: cmd.s, row: cmd.row });
+    if (err) return fail(err);
     const bank = w.tower(cmd.team).bank;
-    if (!canAfford(bank, OUTPOST.cost)) return fail('Not enough minerals');
     bank.minerals -= OUTPOST.cost.minerals;
     bank.gas -= OUTPOST.cost.gas;
-    w.addOutpost(cmd.team, cell);
+    w.addOutpost(cmd.team, { s: cmd.s, row: cmd.row });
     return { ok: true };
   }
   if (cmd.type === 'keepPlaying') {

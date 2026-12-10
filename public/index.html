@@ -19,6 +19,7 @@
       <div class="spacer"></div>
       <div class="res clock" id="clock">0:00</div>
       <button id="posture" title="Posture">Army</button>
+      <button id="map-btn" title="Map (M)" hidden>Map</button>
       <button id="tech-btn" title="Tech tree (T)">Tech</button>
       <button id="pause" title="Pause (Space)">❚❚</button>
       <button id="speed" title="Speed (− / +)">1×</button>
@@ -60,6 +61,15 @@
         </div>
         <button id="continue" hidden>Continue</button>
         <button id="start">Start</button>
+      </div>
+    </div>
+
+    <div id="map">
+      <div class="sheet">
+        <h2>Map <small>north is up · ⌂ your towers · numbers are your units</small></h2>
+        <div id="map-grid"></div>
+        <div id="map-info"></div>
+        <div class="acts close"><button id="map-close">Close</button></div>
       </div>
     </div>
 

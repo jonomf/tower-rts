@@ -1,6 +1,6 @@
 /** Canvas 2D side-view renderer: sky, ground, every tower on the axis, units, shots. Never mutates the sim. */
 import { MAP, MERGE_MULT, ROOMS, TOWER, UNITS, type SiteKind } from '../sim/defs.ts';
-import { mapSpan, sectorCenter, sectorOf } from '../sim/map.ts';
+import { cellIndex, mapSpan, sectorCenter, sectorOf, siteAt } from '../sim/map.ts';
 import { visibleSectors } from '../sim/systems/explore.ts';
 import type { Waiting, WorldMap } from '../sim/types.ts';
 import { bufferCap, canAfford, buildCost, mergeGroups, openSidesAt, placementError, roomAt, roomRate } from '../sim/tower.ts';
@@ -41,18 +41,30 @@ const WAIT_LOOK: Record<Waiting, { text: string; color: string }> = {
 };
 
 /** Icon and colour for a discovered site, on the map and on the sector strip. */
-const SITE_ICON: Record<SiteKind, { icon: string; color: string; label: string }> = {
+export const SITE_ICON: Record<SiteKind, { icon: string; color: string; label: string }> = {
   home: { icon: '⌂', color: '#4cc3ff', label: 'Home' },
   empty: { icon: '·', color: '#8a8fa8', label: '' },
   cache: { icon: '▣', color: '#ffc857', label: 'Cache' },
   ruin: { icon: '⌇', color: '#9a8f86', label: 'Ruins' },
   camp: { icon: '⛺', color: '#ff7a7a', label: 'Raider camp' },
+  survivors: { icon: '☺', color: '#9be7a0', label: 'Survivors' },
   stronghold: { icon: '⚑', color: '#ff4d4d', label: 'Stronghold' },
   trader: { icon: '⚖', color: '#e8c56a', label: 'Trader' },
 };
 
 /** Screen rect of the sector strip, for tap handling (set each frame by the renderer). */
-export type StripHit = { x: number; y: number; w: number; h: number; s0: number; s1: number };
+export type StripHit = {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  s0: number;
+  s1: number;
+  /** Expedition: the row buttons left of the strip (north = up) and the row on screen. */
+  up?: { x: number; y: number; w: number; h: number };
+  down?: { x: number; y: number; w: number; h: number };
+  row?: number;
+}
 
 export class Renderer {
   private readonly canvas: HTMLCanvasElement;
@@ -87,17 +99,18 @@ export class Renderer {
     ctx.setTransform(this.dpr * cam.zoom, 0, 0, this.dpr * cam.zoom, this.dpr * ox, this.dpr * oy);
     this.vis = visibleSectors(game.world);
     this.ground(game);
-    if (game.world.map) this.sites(game.world.map);
+    const row = game.world.map ? game.viewRow : 0;
+    if (game.world.map) this.sites(game.world.map, row);
     for (const t of game.world.towers) {
-      if (!this.known(game, t)) continue; // still in the fog
-      if (t.kind === 'main') this.tower(game, t);
+      if (t.row !== row || !this.known(game, t)) continue; // another row, or still in the fog
+      if (t.kind === 'main' || t.kind === 'outpost') this.tower(game, t);
       else this.camp(game, t);
     }
     this.placement(game);
     this.selection(game);
     this.units(game);
     this.effects(game);
-    if (game.world.map) this.fog(game.world.map);
+    if (game.world.map) this.fog(game.world.map, row);
     this.floaters(game);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.strip = null;
@@ -205,7 +218,7 @@ export class Renderer {
   private known(game: Game, t: Tower): boolean {
     const m = game.world.map;
     if (!m || t.team === game.team) return true;
-    return !!m.sites[sectorOf(t.x + TOWER.cols / 2) + m.radius]?.discovered;
+    return !!siteAt(m, sectorOf(t.x + TOWER.cols / 2), t.row)?.discovered;
   }
 
   /** A small site tower (raider camp or trading post): a low palisade around its rooms, with its team's flag. */
@@ -371,15 +384,15 @@ export class Renderer {
   // ---- Units & effects ------------------------------------------------------------
 
   /** Expedition: a marker at each discovered site's sector centre. */
-  private sites(m: WorldMap): void {
+  private sites(m: WorldMap, row: number): void {
     const { ctx } = this;
     for (const site of m.sites) {
-      if (!site.discovered || site.kind === 'home' || site.kind === 'empty') continue;
+      if (site.row !== row || !site.discovered || site.kind === 'home' || site.kind === 'empty') continue;
       const look = SITE_ICON[site.kind];
       const x = sectorCenter(site.sector) * CELL_W;
       // Camps (while alive), the Trader and the Stronghold are drawn as towers; no signpost.
       if ((site.kind === 'camp' && !site.claimed) || site.kind === 'trader' || site.kind === 'stronghold') continue;
-      const done = (site.kind === 'cache' || site.kind === 'camp') && site.claimed;
+      const done = (site.kind === 'cache' || site.kind === 'camp' || site.kind === 'survivors') && site.claimed;
       ctx.globalAlpha = done ? 0.35 : 1;
       // A post with a sign.
       ctx.fillStyle = '#4a3b30';
@@ -393,7 +406,7 @@ export class Renderer {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = look.color;
-      ctx.fillText(`${look.icon} ${done ? (site.kind === 'camp' ? 'Camp destroyed' : 'Looted') : look.label}`, x, -130, 130);
+      ctx.fillText(`${look.icon} ${done ? (site.kind === 'camp' ? 'Camp destroyed' : site.kind === 'survivors' ? 'Rescued' : 'Looted') : look.label}`, x, -130, 130);
       if (site.kind === 'cache' && !done) {
         ctx.fillStyle = '#8a6a2e';
         ctx.fillRect(x - 22, -26, 44, 26);
@@ -405,10 +418,10 @@ export class Renderer {
   }
 
   /** Expedition fog: unexplored sectors under a dark curtain; explored but unseen sectors dimmed. */
-  private fog(m: WorldMap): void {
+  private fog(m: WorldMap, row: number): void {
     const { ctx } = this;
     for (let s = -m.radius; s <= m.radius; s++) {
-      const i = s + m.radius;
+      const i = cellIndex(m, s, row);
       if (this.vis[i]) continue;
       const x0 = (sectorCenter(s) - MAP.sector / 2) * CELL_W;
       ctx.fillStyle = m.explored[i] ? 'rgba(8,9,18,0.35)' : 'rgba(8,9,18,0.9)';
@@ -416,11 +429,13 @@ export class Renderer {
     }
   }
 
+  /** Expedition: a unit is drawn if it is on the row in view (or arriving there), and hostiles only where you can see. */
   private seen(game: Game, u: Unit): boolean {
     const m = game.world.map;
-    if (!m || u.team === game.team) return true;
-    const s = sectorOf(u.x);
-    return !!this.vis[s + m.radius];
+    if (!m) return true;
+    const row = u.crossing ? u.crossing.to : u.row;
+    if (row !== game.viewRow) return false;
+    return u.team === game.team || !!this.vis[cellIndex(m, sectorOf(u.x), row)];
   }
 
   private units(game: Game): void {
@@ -430,7 +445,10 @@ export class Renderer {
     // Spread each unit back from its sim position by its depth, so units at the same x read as a squad.
     for (const u of list) {
       const spread = u.alt > 0 ? 0 : -u.dir * u.depth * 34;
+      // Arriving from another row: fade in.
+      this.ctx.globalAlpha = u.crossing ? Math.max(0.15, 1 - u.crossing.left / (MAP.sector / UNITS[u.def].speed)) : 1;
       this.unit(game, u, laneToWorld(u.px + (u.x - u.px) * a) + spread);
+      this.ctx.globalAlpha = 1;
     }
   }
 
@@ -538,6 +556,7 @@ export class Renderer {
     for (const e of w.effects) {
       const age = Math.max(0, (w.tick - e.tick) / FX_TICKS);
       if (age >= 1) continue;
+      if (w.map && 'row' in e && e.row !== game.viewRow) continue;
       if (e.kind === 'shot') {
         const fx = laneToWorld(e.fx), fy = e.falt > 0 ? altToWorld(e.falt) : -14;
         let tx: number, ty: number;
@@ -667,25 +686,56 @@ export class Renderer {
     }
   }
 
-  /** Expedition: one cell per sector; fog hatched, sites as icons, your units as dots. Tap a sector to look there. */
+  /**
+   * Expedition: the row in view, one cell per sector (fog hatched, sites as icons, your towers, your units as dots).
+   * Tap a sector to look there; ▲ / ▼ on the left change row. The whole grid is on the Map sheet (M).
+   */
   private sectorStrip(game: Game, m: WorldMap): void {
     const { ctx, cam } = this;
+    const row = game.viewRow;
     const n = m.radius * 2 + 1;
     const availW = cam.width - cam.insets.left - cam.insets.right;
-    const w = Math.min(520, availW - 24);
+    const ctlW = 30;
+    const w = Math.min(520, availW - 24 - ctlW - 6);
     const cw = w / n;
-    const h = 30;
-    const x0 = cam.insets.left + (availW - w) / 2;
+    const h = 34;
+    const x0 = cam.insets.left + (availW - w + ctlW + 6) / 2;
     const y0 = cam.height - cam.insets.bottom - h - 8;
-    this.strip = { x: x0, y: y0, w, h, s0: -m.radius, s1: m.radius };
+    const cx0 = x0 - ctlW - 6;
+    const up = { x: cx0, y: y0, w: ctlW, h: h / 2 - 1 };
+    const down = { x: cx0, y: y0 + h / 2 + 1, w: ctlW, h: h / 2 - 1 };
+    this.strip = { x: x0, y: y0, w, h, s0: -m.radius, s1: m.radius, up, down, row };
     ctx.fillStyle = 'rgba(10,12,20,0.8)';
-    ctx.fillRect(x0 - 4, y0 - 4, w + 8, h + 8);
+    ctx.fillRect(cx0 - 4, y0 - 4, w + ctlW + 14, h + 8);
+    // Row label, above the strip.
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.fillStyle = 'rgba(10,12,20,0.8)';
+    const label = `Row ${row === 0 ? 'home' : `${Math.abs(row)}${row > 0 ? 'N' : 'S'}`}`;
+    ctx.fillRect(cx0 - 4, y0 - 20, ctx.measureText(label).width + 12, 16);
+    ctx.fillStyle = '#c9cde0';
+    ctx.fillText(label, cx0 + 2, y0 - 5);
+    // Row buttons; red when a raid is coming from that way.
+    const d = game.world.director;
+    const flash = !!d?.warned && Math.sin(game.time * 8) > -0.3;
+    for (const [btn, dr, glyph] of [[up, 1, '▲'], [down, -1, '▼']] as const) {
+      const ok = row + dr >= -m.depth && row + dr <= m.depth;
+      const raidThere = flash && d && Math.sign(d.from.row - row) === dr;
+      ctx.fillStyle = raidThere ? '#7a2630' : ok ? '#2c3150' : '#181a28';
+      ctx.fillRect(btn.x, btn.y, btn.w, btn.h);
+      ctx.fillStyle = ok ? '#e8e8f0' : '#555a70';
+      ctx.font = '700 11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(glyph, btn.x + btn.w / 2, btn.y + btn.h / 2 + 1);
+    }
     // Which sector the camera is looking at.
     const [cx] = cam.toWorld(cam.insets.left + availW / 2, 0);
     const lookAt = sectorOf(cx / CELL_W);
     for (let s = -m.radius; s <= m.radius; s++) {
-      const i = s + m.radius;
-      const x = x0 + i * cw;
+      const i = cellIndex(m, s, row);
+      const x = x0 + (s + m.radius) * cw;
       const site = m.sites[i];
       ctx.fillStyle = !m.explored[i] ? '#14151f' : this.vis[i] ? '#2c3150' : '#20233a';
       ctx.fillRect(x + 1, y0, cw - 2, h);
@@ -699,9 +749,10 @@ export class Renderer {
         for (let k = -h; k < cw; k += 7) line(ctx, x + k, y0 + h, x + k + h, y0);
         ctx.restore();
       }
-      if (site.discovered && site.kind !== 'empty') {
-        const look = SITE_ICON[site.kind];
-        ctx.globalAlpha = (site.kind === 'cache' || site.kind === 'camp') && site.claimed ? 0.35 : 1;
+      const mine = game.bases.find((t) => t.row === row && sectorOf(t.x + TOWER.cols / 2) === s);
+      const look = mine ? { icon: mine.kind === 'main' ? '⌂' : '⌂', color: mine === game.tower ? '#ffd36b' : TEAM_COLOR[0] } : site.discovered && site.kind !== 'empty' && site.kind !== 'home' ? SITE_ICON[site.kind] : null;
+      if (look) {
+        ctx.globalAlpha = !mine && (site.kind === 'cache' || site.kind === 'camp' || site.kind === 'survivors') && site.claimed ? 0.35 : 1;
         ctx.fillStyle = look.color;
         ctx.font = `700 ${Math.min(16, cw * 0.55)}px system-ui, sans-serif`;
         ctx.textAlign = 'center';
@@ -709,25 +760,19 @@ export class Renderer {
         ctx.fillText(look.icon, x + cw / 2, y0 + h / 2 - 3);
         ctx.globalAlpha = 1;
       }
+      // A raid is coming from this sector.
+      if (flash && d && d.from.row === row && d.from.s === s) {
+        ctx.strokeStyle = '#ff5d5d';
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(x + 2, y0 + 1, cw - 4, h - 2);
+      }
       if (s === lookAt) {
         ctx.strokeStyle = 'rgba(255,255,255,0.7)';
         ctx.lineWidth = 1.5;
         ctx.strokeRect(x + 1.5, y0 + 0.5, cw - 3, h - 1);
       }
     }
-    // A raid has been called: flash an arrow at the end it will come from.
-    const d = game.world.director;
-    if (d?.warned && Math.sin(game.time * 8) > -0.3) {
-      const ax = d.side === -1 ? x0 - 4 : x0 + w + 4;
-      ctx.fillStyle = '#ff5d5d';
-      ctx.beginPath();
-      ctx.moveTo(ax, y0 + h / 2 - 9);
-      ctx.lineTo(ax - d.side * 12, y0 + h / 2);
-      ctx.lineTo(ax, y0 + h / 2 + 9);
-      ctx.fill();
-      ctx.fillRect(d.side === -1 ? x0 - 4 : x0 + w, y0 - 4, 4, h + 8);
-    }
-    // Units: yours always, hostiles only where you can see.
+    // Units on this row: yours always, hostiles only where you can see.
     for (const u of game.world.units) {
       if (!this.seen(game, u)) continue;
       const fx = (u.x - (sectorCenter(-m.radius) - MAP.sector / 2)) / (MAP.sector * n);

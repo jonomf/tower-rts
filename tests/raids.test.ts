@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { World } from '../src/sim/world.ts';
-import { MAP, RAIDS, TOWER, UNITS } from '../src/sim/defs.ts';
+import { RAIDS, TOWER, UNITS } from '../src/sim/defs.ts';
 import { generateMap, mapSpan, sectorCenter, siteAt } from '../src/sim/map.ts';
 import { cellOfTower, livingCamps } from '../src/sim/systems/director.ts';
 import type { Effect } from '../src/sim/types.ts';

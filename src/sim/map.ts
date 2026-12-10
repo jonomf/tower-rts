@@ -28,6 +28,21 @@ export const cellDistance = (a: Cell, b: Cell): number => Math.abs(a.s - b.s) + 
 export const sameCell = (a: Cell, b: Cell): boolean => a.s === b.s && a.row === b.row;
 export const cellKey = (c: Cell): string => `${c.s},${c.row}`;
 
+/** A short name for a sector relative to home: "home", "2E", "1N", "3W 2S". */
+export function cellName(c: Cell): string {
+  if (c.s === 0 && c.row === 0) return 'home';
+  const ew = c.s ? `${Math.abs(c.s)}${c.s < 0 ? 'W' : 'E'}` : '';
+  const ns = c.row ? `${Math.abs(c.row)}${c.row > 0 ? 'N' : 'S'}` : '';
+  return [ew, ns].filter(Boolean).join(' ');
+}
+
+/** Compass word for where `to` lies, seen from `from`: "north", "south-east", or "" if the same sector. */
+export function compass(from: Cell, to: Cell): string {
+  const ns = to.row > from.row ? 'north' : to.row < from.row ? 'south' : '';
+  const ew = to.s > from.s ? 'east' : to.s < from.s ? 'west' : '';
+  return ns && ew ? `${ns}-${ew}` : ns || ew;
+}
+
 const randInt = (rng: Rng, lo: number, hi: number): number => lo + rng.int(hi - lo + 1);
 
 export function generateMap(seed: number, radius = MAP.radius, depth = MAP.depth): WorldMap {
