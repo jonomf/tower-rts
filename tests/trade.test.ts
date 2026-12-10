@@ -13,6 +13,7 @@ function world(seed = 6) {
   const visit = () => {
     const u = w.spawnUnit('trooper', 0, 0, w.tower(0), 'home');
     u.x = u.px = sectorCenter(site.sector) + 1;
+    u.row = site.row;
     w.step();
     return u;
   };

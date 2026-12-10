@@ -48,10 +48,14 @@ export type Waiting = 'minerals' | 'gas' | 'supply' | 'posture' | 'tech';
 export type Posture = 'army' | 'build';
 
 /** Where a production room sends new units: hold at the home tower, or march out of its left or right face. */
-export type Deploy = 'home' | 'left' | 'right';
+/** 'rally' sends new units to the tower's rally sector (Expedition); left/right march out of that face. */
+export type Deploy = 'home' | 'left' | 'right' | 'rally';
+/** A sector of the Expedition map: column `s` (east is +) and `row` (north is +). Home is 0,0. */
+export type Cell = { s: number; row: number };
 
 /** garrison: hold at the home tower and defend its sector. march: walk in `dir`, fight, hold at the map edge. */
-export type Order = 'garrison' | 'march';
+/** garrison: defend the home tower · march: walk on in `dir` · goto: travel to `dest`, attack a hostile tower there, else hold it. */
+export type Order = 'garrison' | 'march' | 'goto';
 
 export type UnitInstId = number;
 
@@ -63,8 +67,14 @@ export type Unit = {
   x: number;
   /** x at the start of the last tick (render interpolation). */
   px: number;
+  /** Which east-west road (map row) the unit is on. 0 outside the Expedition. */
+  row: number;
   /** Walking direction on the axis. */
   dir: 1 | -1;
+  /** Order 'goto': the sector to reach. */
+  dest: Cell | null;
+  /** Changing row at a crossroads: the row it will arrive in and the seconds left. It can't fight or be hit meanwhile. */
+  crossing: { to: number; left: number } | null;
   /** The tower that trained this unit (it counts against that tower's supply), or null (raiders, test spawns). */
   home: TowerId | null;
   order: Order;
@@ -83,20 +93,22 @@ export type Unit = {
 
 /** The raid director's state (Expedition). */
 export type Director = {
-  /** Tick the next raid launches, and from which side (-1 left, 1 right). */
+  /** Tick the next raid launches, where it starts, and which of the player's towers it goes for. */
   nextAt: number;
-  side: -1 | 1;
+  from: Cell;
+  target: TowerId;
   /** The warning for the next raid has been given. */
   warned: boolean;
-  /** Sides of the last two raids (never three in a row from one side). */
-  recent: (-1 | 1)[];
+  /** Origins of the last two raids, as "s,row" (never three in a row from one place). */
+  recent: string[];
   /** Raids launched, raids whose units have all died, and ids of raids still alive. */
   raids: number;
   repelled: number;
   live: number[];
   /** Raids launched in the last (growing) phase. */
   late: number;
-  campsDown: { left: number; right: number };
+  /** Camps the player has destroyed (each slows the raids). */
+  campsDown: number;
 };
 
 export type TowerId = number;
@@ -112,6 +124,7 @@ export type Effect =
   | {
       kind: 'shot';
       tick: number;
+      row: number;
       team: Team;
       fx: number;
       falt: number;
@@ -121,29 +134,36 @@ export type Effect =
       /** Room target (drawn at the room instead of tx/talt). `x` is the tower's x; `side` is the face that was hit. */
       room: { x: number; side: Side; col: number; floor: number; w: number } | null;
     }
-  | { kind: 'destroyed'; tick: number; team: Team; x: number; col: number; floor: number }
-  | { kind: 'died'; tick: number; x: number; alt: number; team: Team }
+  | { kind: 'destroyed'; tick: number; team: Team; x: number; row: number; col: number; floor: number }
+  | { kind: 'died'; tick: number; x: number; row: number; alt: number; team: Team }
   /** Expedition: a player unit entered a sector and found its site. */
-  | { kind: 'discovered'; tick: number; sector: number; site: SiteKind }
+  | { kind: 'discovered'; tick: number; sector: number; row: number; site: SiteKind }
   /** Expedition: a cache was looted at axis position x. */
-  | { kind: 'loot'; tick: number; x: number; gained: Cost }
+  | { kind: 'loot'; tick: number; x: number; row: number; gained: Cost }
+  /** Expedition: survivors joined the player at x. */
+  | { kind: 'survivors'; tick: number; x: number; row: number; count: number }
   /** Expedition: a raid will launch from `side` in `seconds`. */
-  | { kind: 'traderMet'; tick: number; x: number; gained: Cost }
-  | { kind: 'warning'; tick: number; side: -1 | 1; seconds: number }
-  | { kind: 'raid'; tick: number; side: -1 | 1; size: number }
+  | { kind: 'traderMet'; tick: number; x: number; row: number; gained: Cost }
+  | { kind: 'warning'; tick: number; from: Cell; target: TowerId; seconds: number }
+  | { kind: 'raid'; tick: number; from: Cell; target: TowerId; size: number }
   | { kind: 'repelled'; tick: number; count: number }
-  | { kind: 'campDestroyed'; tick: number; x: number; sector: number; gained: Cost };
+  | { kind: 'outpostLost'; tick: number; x: number; row: number }
+  | { kind: 'campDestroyed'; tick: number; x: number; row: number; sector: number; gained: Cost };
 
 export type Tower = {
   id: TowerId;
   team: Team;
   /** Left edge on the world axis, in cells. Faces are at x (left) and x + TOWER.cols (right). */
   x: number;
+  /** Map row (Expedition); 0 otherwise. */
+  row: number;
+  /** Where rooms on Deploy: Rally send new units (Expedition). */
+  rally: Cell | null;
   /** Leftmost column of the Core (on floor 0). */
   coreCol: number;
   front: Front;
   /** main: a full tower with a Core. camp: a small raider camp (Expedition); destroyed with its campCore. trader: the neutral trading post. */
-  kind: 'main' | 'camp' | 'trader';
+  kind: 'main' | 'outpost' | 'camp' | 'trader';
   posture: Posture;
   bank: Cost;
   rooms: Room[];
@@ -168,6 +188,13 @@ export type Command =
   /** Sell minerals for gas, or gas for minerals, at the Trader's current rate (once met). */
   | { type: 'trade'; team: Team; sell: 'minerals' | 'gas' }
   | { type: 'recall'; team: Team }
+  /** Expedition: units of the team travel to a sector (attack a hostile tower there, else hold it): every unit at home
+   *  (the default), or every unit already out on a goto order (to move a field army on). */
+  | { type: 'sendTo'; team: Team; s: number; row: number; who?: 'home' | 'out' }
+  /** Expedition: where this tower's rooms on Deploy: Rally send their new units. */
+  | (TowerRef & { type: 'setRally'; s: number; row: number })
+  /** Expedition: found an Outpost in a sector (explored, no tower there, one of your units standing in it). */
+  | { type: 'found'; team: Team; s: number; row: number }
   /** Expedition: the winner chooses to keep playing after the Stronghold has fallen. */
   | { type: 'keepPlaying'; team: Team }
   /** Every garrisoned unit of the team marches out in `dir`. */
@@ -178,6 +205,7 @@ export type CommandResult = { ok: true; gained?: Cost } | { ok: false; reason: s
 /** One sector's point of interest (Expedition). */
 export type Site = {
   sector: number;
+  row: number;
   kind: SiteKind;
   /** A player unit has entered the sector. */
   discovered: boolean;
@@ -187,9 +215,10 @@ export type Site = {
   loot: Cost;
 };
 
-/** The Expedition map: sectors -radius..radius. Arrays are indexed by sector + radius. */
+/** The Expedition map: a grid of sectors, columns -radius..radius by rows -depth..depth. Arrays are indexed by cellIndex(). */
 export type WorldMap = {
   radius: number;
+  depth: number;
   sites: Site[];
   /** Terrain seen at least once (fog lifted). */
   explored: boolean[];

@@ -435,24 +435,38 @@ export const OVERTIME = {
 export const MAP = {
   /** Cells per sector. Sector s spans [s*sector - sector/2, s*sector + sector/2). */
   sector: 14,
-  /** Sectors run from -radius to +radius; the home tower is centred in sector 0. */
-  radius: 5,
+  /** Columns of sectors run from -radius to +radius; the home tower is centred in sector 0 of row 0. */
+  radius: 4,
+  /** Rows run from -depth to +depth (north is +). Every row is an east-west road like the one at home. */
+  depth: 3,
+  /** Each sector has two crossroads, this far either side of its centre, where units change row. */
+  cross: 5.5,
   /** Sectors within this distance start with their terrain explored (their sites are still found on entry). */
   startExplored: 1,
 };
 
-export type SiteKind = 'home' | 'empty' | 'cache' | 'ruin' | 'camp' | 'stronghold' | 'trader';
+export type SiteKind = 'home' | 'empty' | 'cache' | 'ruin' | 'camp' | 'survivors' | 'stronghold' | 'trader';
+
+/** Outposts: more bases for the player (Expedition). */
+export const OUTPOST = {
+  /** Founding cost, paid from the shared bank. */
+  cost: { minerals: 300, gas: 0 } as Cost,
+  /** Sites an Outpost can stand on (a Cache must be looted, a Camp destroyed, Survivors met). */
+  on: ['empty', 'ruin', 'cache', 'camp', 'survivors'] as SiteKind[],
+};
 
 export const SITES = {
   /** Weighted table for non-home sectors, before the guaranteed sites are placed. */
-  weights: { empty: 3, cache: 3, ruin: 1, camp: 3 } as Record<'empty' | 'cache' | 'ruin' | 'camp', number>,
-  /** Distance range (inclusive) for the one Stronghold and the one Trader. */
-  stronghold: [3, 5] as [number, number],
+  weights: { empty: 5, cache: 2.5, ruin: 2, camp: 2, survivors: 1 } as Record<'empty' | 'cache' | 'ruin' | 'camp' | 'survivors', number>,
+  /** Distance range in sectors (inclusive; east-west plus north-south steps) for the one Stronghold and the one Trader. */
+  stronghold: [4, 6] as [number, number],
   trader: [2, 4] as [number, number],
-  /** At least one Cache within this distance; no Camp within this distance; at most this many Camps per side. */
+  /** At least one Cache within this distance; no Camp within this distance; at most this many Camps on the map. */
   cacheWithin: 2,
   noCampWithin: 1,
-  maxCampsPerSide: 2,
+  maxCamps: 7,
+  /** Survivors: these units join you when one of yours reaches them. */
+  survivors: ['trooper', 'trooper'] as UnitId[],
   /** Cache loot: minerals in [min, max], with a gasChance of [gasMin, gasMax] gas, +perSector for each sector beyond 1. */
   cacheLoot: { min: 150, max: 300, gasChance: 0.3, gasMin: 50, gasMax: 100, perSector: 0.25 },
 };

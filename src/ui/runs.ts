@@ -13,7 +13,7 @@ export function runStats(w: World): RunStats {
   const seconds = Math.floor(w.victoryAt ?? w.seconds);
   const explored = w.map ? w.map.explored.filter(Boolean).length : 0;
   const repelled = d?.repelled ?? 0;
-  const camps = d ? d.campsDown.left + d.campsDown.right : 0;
+  const camps = d?.campsDown ?? 0;
   const rooms = w.commandLog.filter((c) => c.cmd.type === 'build' && c.cmd.team === 0).length;
   const score = explored * 100 + repelled * 50 + camps * 200 + (won ? 1000 : 0) - seconds;
   return { won, seconds, explored, repelled, camps, rooms, score };

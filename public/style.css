@@ -313,3 +313,47 @@ i.s { color: var(--s); }
   #tech .node.have { border-left-color: var(--room); }
   #tech .node .need { flex-basis: 100%; }
 }
+
+/* ---- Map sheet ---- */
+#map { position: fixed; inset: 0; z-index: 5; background: rgba(0, 0, 0, 0.55); display: none; align-items: center; justify-content: center; padding: 8px; }
+#map.open { display: flex; }
+#map[hidden] { display: none; }
+#map-btn[hidden] { display: none; }
+#map .sheet { width: min(560px, 100%); max-height: 100%; overflow: auto; background: #1b1e2e; border: 1px solid var(--ui-line); border-radius: 16px; padding: 12px; }
+#map h2 { margin: 0 0 8px; font-size: 18px; }
+#map small { color: var(--dim); font-weight: 400; font-size: 12px; margin-left: 6px; }
+#map-grid { display: grid; grid-template-columns: repeat(var(--cols, 9), minmax(0, 1fr)); gap: 3px; }
+#map .cell {
+  position: relative; aspect-ratio: 1.25; min-height: 0; min-width: 0; padding: 0; border-radius: 5px;
+  background: #2a2e46; border: 2px solid transparent; display: flex; align-items: center; justify-content: center;
+}
+#map .cell b { font-size: 17px; line-height: 1; }
+#map .cell i { position: absolute; right: 3px; bottom: 1px; font-style: normal; font-size: 10px; color: #7ab8ff; font-weight: 700; }
+#map .cell.fog { background: repeating-linear-gradient(135deg, #14151f 0 5px, #1b1d2b 5px 8px); }
+#map .cell:not(.fog):not(.seen) { background: #20233a; }
+#map .cell.seen { background: #34395c; }
+#map .cell.row { box-shadow: inset 0 -3px 0 rgba(255, 255, 255, 0.18); }
+#map .cell.done b { opacity: 0.35; }
+#map .cell.rally::after { content: '⚑'; position: absolute; left: 3px; top: 0; font-size: 11px; color: #ffd36b; }
+#map .cell.raid { border-color: #ff5d5d; }
+#map .cell.pick { border-color: #fff; }
+#map-info { margin-top: 8px; font-size: 14px; }
+#map-info p { margin: 4px 0; }
+#map-info .bad { color: #ff8f8f; }
+#map-info .small { font-size: 12px; }
+#map-info .acts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
+#map-info .acts button { min-height: 40px; padding: 0 4px; white-space: nowrap; font-size: 14px; }
+#map .acts.close { display: flex; justify-content: center; margin-top: 8px; }
+@media (max-width: 480px) {
+  #map-info .acts { grid-template-columns: 1fr 1fr; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  #map .sheet { width: min(760px, 100%); display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 0 12px; align-items: start; position: relative; padding: 8px 10px; }
+  #map h2 { grid-column: 1 / -1; font-size: 15px; margin-bottom: 4px; }
+  #map .cell { aspect-ratio: 1.6; }
+  #map .cell b { font-size: 14px; }
+  #map-info { margin-top: 0; }
+  #map-info .acts { grid-template-columns: 1fr 1fr; }
+  #map .acts.close { position: absolute; top: 4px; right: 8px; margin: 0; }
+  #map .acts.close button { min-height: 28px; }
+}

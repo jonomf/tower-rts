@@ -238,7 +238,7 @@ test('hostile(): only the player and the hostile team fight; neutral fights no o
   assert.equal(table, '.x. x.. ...');
 });
 
-test('units carry a direction and a home tower; supply counts only units whose home is that tower', () => {
+test('units carry a direction and a home tower; a team\'s towers pool their supply', () => {
   const w = arena();
   const home = w.tower(0);
   const outpost = w.addTower(0, { x: -20, front: 'left', coreCol: 4 });
@@ -249,9 +249,12 @@ test('units carry a direction and a home tower; supply counts only units whose h
   assert.deepEqual([b.dir, b.home], [-1, outpost.id], 'leaves from the outpost\'s left face');
   assert.equal(b.x, outpost.x);
   assert.equal(raider.home, null);
-  assert.equal(w.supplyUsed(home), UNITS.trooper.supply);
-  assert.equal(w.supplyUsed(outpost), UNITS.bruiser.supply);
-  assert.equal(w.supplyUsed(0), UNITS.trooper.supply, 'a team number means its home tower');
+  // P6: bases share supply, so each of a team's towers reports the pooled figure (it used to be per tower).
+  const both = UNITS.trooper.supply + UNITS.bruiser.supply;
+  assert.equal(w.supplyUsed(home), both);
+  assert.equal(w.supplyUsed(outpost), both);
+  assert.equal(w.supplyUsed(0), both, 'a team number means its bases');
+  assert.equal(w.supplyCap(0), 12, 'two towers: twice the base supply');
 });
 
 test('a tower attacked from its left loses column 0 first; its other face is untouched', () => {

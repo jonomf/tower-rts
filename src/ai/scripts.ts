@@ -47,20 +47,20 @@ export const BOTS: Record<string, AiScript> = {
   homesteader: {
     id: 'homesteader',
     name: 'Homesteader',
-    blurb: 'Balance bot: garrison, two Gun Nests, then explore to the right and left.',
+    blurb: 'Balance bot: garrison, two Gun Nests, then barracks that feed the nearest unexplored sector.',
     order: [
       { build: 'mine', at: 'core' }, mine, mine,
       { build: 'barracks', at: 'core', train: 'trooper', deploy: 'home' },
       { build: 'gunNest', at: 'left' },
       { build: 'gunNest', at: 'right' },
       { build: 'quarters', at: 'up' }, train(40),
-      { build: 'barracks', at: 'core', train: 'trooper', deploy: 'right' },
+      { build: 'barracks', at: 'core', train: 'trooper', deploy: 'rally' },
       { build: 'quarters', at: 'up' }, train(60),
       { build: 'refinery', at: 'up' },
       { build: 'workshop', at: 'up' },
       { build: 'flak', at: 'left' },
       { build: 'flak', at: 'right' }, train(60),
-      { build: 'barracks', at: 'core', train: 'trooper', deploy: 'left' },
+      { build: 'barracks', at: 'core', train: 'trooper', deploy: 'rally' },
       { build: 'quarters', at: 'up' },
     ],
     rules: [
@@ -78,6 +78,9 @@ export const BOTS: Record<string, AiScript> = {
  * (A Gun Nest here dropped the steady bot's win rate from 30% to 17%, below the 30–60% target, so it has none.)
  * Not offered as a Skirmish opponent.
  */
+/** The Stronghold's Barracks send their units to its rally point: the player's home. */
+const raiders: BuildAction = { ...troopers, deploy: 'rally' };
+
 export const STRONGHOLD: AiScript = {
   id: 'stronghold',
   name: 'Stronghold',
@@ -87,8 +90,8 @@ export const STRONGHOLD: AiScript = {
     { build: 'wall', at: 'front' },
     { build: 'wall', at: 'front' },
     { until: 'discovered' },
-    troopers,
-    quarters, train(30), troopers, quarters, train(40), troopers, quarters,
+    raiders,
+    quarters, train(30), raiders, quarters, train(40), raiders, quarters,
   ],
   rules: [
     { when: { supplyCapped: true }, do: quarters },

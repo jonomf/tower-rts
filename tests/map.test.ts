@@ -17,27 +17,34 @@ test('sectorOf: sector s spans [s*14 - 7, s*14 + 7)', () => {
 test('generation guarantees hold over 200 seeds', () => {
   for (let seed = 1; seed <= 200; seed++) {
     const m = generateMap(seed);
-    const R = MAP.radius;
-    assert.equal(m.sites.length, 2 * R + 1);
-    const at = (s: number) => siteAt(m, s)!.kind;
-    const where = (k: string) => m.sites.filter((x) => x.kind === k).map((x) => x.sector);
-    assert.equal(at(0), 'home');
+    const R = MAP.radius, D = MAP.depth;
+    assert.equal(m.sites.length, (2 * R + 1) * (2 * D + 1));
+    const dist = (x: { sector: number; row: number }) => Math.abs(x.sector) + Math.abs(x.row);
+    const where = (k: string) => m.sites.filter((x) => x.kind === k);
+    assert.equal(siteAt(m, 0, 0)!.kind, 'home');
+    assert.deepEqual(m.sites.map((x) => siteAt(m, x.sector, x.row)), m.sites, 'siteAt finds every site by sector and row');
     const [sh] = where('stronghold');
     assert.equal(where('stronghold').length, 1, `seed ${seed}: one stronghold`);
-    assert.ok(Math.abs(sh) >= SITES.stronghold[0] && Math.abs(sh) <= SITES.stronghold[1], `seed ${seed}: stronghold at ${sh}`);
+    assert.ok(dist(sh) >= SITES.stronghold[0] && dist(sh) <= SITES.stronghold[1], `seed ${seed}: stronghold at ${dist(sh)}`);
     const [tr] = where('trader');
     assert.equal(where('trader').length, 1, `seed ${seed}: one trader`);
-    assert.ok(Math.abs(tr) >= SITES.trader[0] && Math.abs(tr) <= SITES.trader[1], `seed ${seed}: trader at ${tr}`);
-    assert.ok(where('cache').some((s) => Math.abs(s) <= SITES.cacheWithin), `seed ${seed}: a cache within 2`);
-    assert.ok(!where('camp').some((s) => Math.abs(s) <= SITES.noCampWithin), `seed ${seed}: no camp at distance 1`);
-    for (const dir of [-1, 1]) assert.ok(where('camp').filter((s) => Math.sign(s) === dir).length <= SITES.maxCampsPerSide);
-    for (const c of m.sites.filter((x) => x.kind === 'cache')) {
-      const scale = 1 + SITES.cacheLoot.perSector * (Math.abs(c.sector) - 1);
+    assert.ok(dist(tr) >= SITES.trader[0] && dist(tr) <= SITES.trader[1], `seed ${seed}: trader at ${dist(tr)}`);
+    assert.ok(where('cache').some((x) => dist(x) <= SITES.cacheWithin), `seed ${seed}: a cache within 2`);
+    assert.ok(!where('camp').some((x) => dist(x) <= SITES.noCampWithin), `seed ${seed}: no camp at distance 1`);
+    assert.ok(where('camp').length <= SITES.maxCamps);
+    for (const c of where('cache')) {
+      const scale = 1 + SITES.cacheLoot.perSector * (dist(c) - 1);
       assert.ok(c.loot.minerals >= Math.round(SITES.cacheLoot.min * scale) && c.loot.minerals <= Math.round(SITES.cacheLoot.max * scale));
     }
-    assert.deepEqual(m.explored.map((e, i) => e === Math.abs(i - R) <= MAP.startExplored), m.explored.map(() => true));
-    assert.ok(m.sites.every((x) => x.discovered === (x.sector === 0)));
+    assert.ok(m.sites.every((x, i) => m.explored[i] === dist(x) <= MAP.startExplored));
+    assert.ok(m.sites.every((x) => x.discovered === (dist(x) === 0)));
   }
+});
+
+test('a map of depth 0 is a single road (the old strip)', () => {
+  const m = generateMap(9, 5, 0);
+  assert.equal(m.sites.length, 11);
+  assert.ok(m.sites.every((x) => x.row === 0));
 });
 
 test('the same seed gives the same map; different seeds vary', () => {
@@ -52,9 +59,11 @@ test('an Expedition world: one home tower centred in sector 0, open both ways, C
   // P4: the Stronghold is a second main tower (team 1), facing home with its Core at the back.
   assert.deepEqual(w.towers.filter((t) => t.kind === 'main').map((t) => t.team), [0, 1]);
   const sh = w.tower(1);
-  assert.equal(siteAt(w.map!, Math.round((sh.x + 3) / MAP.sector))!.kind, 'stronghold');
-  assert.equal(sh.front, sh.x > 0 ? 'left' : 'right');
-  assert.equal(coreOf(sh)!.col, sh.x > 0 ? 4 : 0);
+  const shSector = Math.round((sh.x + 3) / MAP.sector);
+  assert.equal(siteAt(w.map!, shSector, sh.row)!.kind, 'stronghold');
+  assert.equal(sh.front, shSector > 0 ? 'left' : 'right');
+  assert.equal(coreOf(sh)!.col, shSector > 0 ? 4 : 0);
+  assert.deepEqual(sh.rally, { s: 0, row: 0 }, 'its units rally on the player\'s home');
   assert.equal(w.towers.filter((t) => t.kind === 'camp').length, w.map!.sites.filter((x) => x.kind === 'camp').length);
   const home = w.tower(0);
   assert.equal(home.x + TOWER.cols / 2, 0);

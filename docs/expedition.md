@@ -17,6 +17,11 @@ out, sector by sector, to find supplies, burn out raider camps, meet a trader, a
   ("do I keep these at home for the next raid?") without adding unit micro.
 - **Camps are small towers.** They reuse the room/damage/rubble code and the renderer. No new entity type.
 
+> **P6 (2026-12): the map is now a 9 × 7 grid of sectors, with Outposts.** The sections below describe the single-road
+> version this started as; where they differ, `DESIGN.md` (rules as built) and P6 in `.plan` win. In short: every row
+> is a road, units change row at crossroads, orders are "go to a sector", raids pick a target tower and come from a
+> Camp or a map edge, units see the sectors next to them, and you can found Outposts that share bank, supply and tech.
+
 ## World
 - Axis in cells. Sector width 14. Sectors −5..5. Home tower (6 cells wide) centred in sector 0.
 - Site table for non-home sectors (weights): Empty 3 · Cache 3 · Ruin 1 · Camp 3. Then place the guaranteed

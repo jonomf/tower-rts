@@ -11,7 +11,7 @@ function world(seed = 8) {
   const w = new World({ mode: 'expedition', seed });
   const sh = w.tower(1);
   const ai = new AiController(1, STRONGHOLD, 'sharp', seed);
-  const site = siteAt(w.map!, sectorOf(sh.x + TOWER.cols / 2))!;
+  const site = siteAt(w.map!, sectorOf(sh.x + TOWER.cols / 2), sh.row)!;
   const run = (seconds: number) => {
     for (let i = 0; i < seconds * 20 && w.winner === null; i++) {
       // Keep the home tower out of it: raiders are removed before they arrive.
@@ -37,6 +37,7 @@ test('once found it builds Barracks and sends units at the player', () => {
   run(120);
   const scout = w.spawnUnit('trooper', 0, 0, w.tower(0), sh.x > 0 ? 'right' : 'left');
   scout.x = scout.px = sectorCenter(site.sector) - Math.sign(site.sector) * 6.5; // just inside its sector
+  scout.row = sh.row;
   run(1);
   assert.equal(site.discovered, true);
   run(120);
@@ -44,7 +45,8 @@ test('once found it builds Barracks and sends units at the player', () => {
   assert.ok(defs.includes('barracks'), defs.join(','));
   const theirs = w.units.filter((u) => u.home === sh.id);
   assert.ok(theirs.length >= 3, `units: ${theirs.length}`);
-  assert.ok(theirs.every((u) => u.order === 'march' && u.dir === -Math.sign(site.sector)), 'marching toward home');
+  // P6: they travel to the Stronghold's rally point, the player's home (they used to march straight along the road).
+  assert.ok(theirs.every((u) => u.order === 'goto' && u.dest!.s === 0 && u.dest!.row === 0), 'heading for home');
 });
 
 test('destroying the Stronghold\'s Core wins the run', () => {

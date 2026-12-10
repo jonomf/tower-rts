@@ -164,7 +164,7 @@ Answered 2026-11-14: "dig it, go P4". No changes requested; the detailed questio
 
 ## P6: the country map (Jono, 2026-11-15: "we should be able to make multiple tower bases" and "we want a full 2D map,
 ## not just left/right. Stuff to find scattered around.") This replaces E1 (strip) and softens E2 (winning no longer ends).
-Proposal, **waiting for Jono's answer on M1** before any code:
+**Jono answered (2026-11-15): side-view grid; orders by tapping a sector.** So M1 is settled as written below.
 - M1 Shape (the open question): keep the side view. The map becomes a **grid of sectors** (about 9 wide x 7 deep, home in
   the middle). Every row is an east-west road drawn side-on exactly as now; every sector also has a path north and
   south. You look at one sector row at a time; a **Map sheet** (the 2-D grid with fog) replaces the sector strip and
@@ -179,9 +179,23 @@ Proposal, **waiting for Jono's answer on M1** before any code:
 - M5 Client: `game.tower` becomes the tower in view; Map sheet; Send-to-sector; summary lists all your towers.
 - M6 Bot and balance: the homesteader bot explores the grid and founds one Outpost; re-run the 40-map table.
 Order: M2 (rows in the sim, 1 row = today's game, all tests green) -> M5 map sheet -> M3 -> M4 -> M6.
+- [x] M2 sim: rows, crossroads travel (`crossing`), `goto` orders with `dest`, `sendTo` (who: home | out), `setRally`
+      and Deploy: Rally, raids that pick a target tower and an origin anywhere on the grid. A depth-0 map is the old
+      single road (tests use it). SAVE_VERSION 8.
+- [x] M3 (part): Survivors (2 free Troopers). Sites scattered by grid distance. **Units see the four sectors next to
+      them** (added for balance: blind one-sector-at-a-time search on 63 sectors left the bot at 0% wins).
+      Not built yet: blueprints, mineral fields.
+- [x] M4 Outposts: `found` command (`foundError` explains), shared bank (same object), pooled supply (`supplyCap`),
+      team-wide tech, fall to rubble without ending the run.
+- [x] M5 client: row in view (`game.viewRow`), tower you build in (`game.tower`, `focus`, `look`), the strip shows the
+      row with ▲/▼, the Map sheet (`src/ui/mapsheet.ts`), Deploy Home/Rally, toasts name sectors (`cellName`, 2E 1N).
+- [x] M6 bot: rallies on the nearest unexplored sector (then the Stronghold) and moves its field army on when that
+      changes. It does not found Outposts yet. 40 maps, Steady raids: Steady bot 50% (avg 10:39), Sharp 68%, Relaxed 0%.
+- Open: the bot should found an Outpost; raids aimed at Outposts are untested in balance; blueprints / mineral fields.
 
 ---
 Log
+- 2026-12-10: P6 grid map, Outposts, Map sheet, survivors, sight radius 1. 102 tests. Steady bot 50%, Sharp 68%
 - 2026-11-15: win no longer ends the run (Keep playing). P6 (2-D map + Outposts) proposed, waiting on Jono. 92 tests
 - 2026-11-15: P5 tech tree client: locks in palette and room panel, Tech sheet, new unit shapes. Palette is 12 rooms
 - 2026-11-15: P5 tech tree (sim): requires, 4 rooms, 4 units. SAVE_VERSION 6. 91 tests. Steady bot 40%, Sharp 85%

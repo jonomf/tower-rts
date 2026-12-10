@@ -6,7 +6,7 @@
 import { PALETTE } from '../sim/defs.ts';
 import type { Game } from '../game.ts';
 import type { Camera } from '../render/camera.ts';
-import { cellAt } from '../render/layout.ts';
+import { CELL_W, cellAt } from '../render/layout.ts';
 
 const TAP_SLOP = 10; // px a press may move and still count as a tap
 
@@ -30,8 +30,14 @@ export function attachInput(
     const r = canvas.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top];
   };
-  const cellUnder = (sx: number, sy: number) => {
+  /** The tower cell under a screen point, on the row in view. A tap on another of your towers there switches to it. */
+  const cellUnder = (sx: number, sy: number, tap = false) => {
     const [wx, wy] = cam.toWorld(sx, sy);
+    if (game.world.map) {
+      const t = game.baseAt(wx / CELL_W);
+      if (tap && t) game.focus(t);
+      if (game.tower.row !== game.viewRow) return null;
+    }
     return cellAt(game.tower, wx, wy);
   };
 
@@ -82,7 +88,7 @@ export function attachInput(
     if (pointers.size === 0 && !dragged && e.type === 'pointerup' && e.button !== 2) {
       const [x, y] = local(e);
       if (onScreenTap(x, y)) return;
-      const cell = cellUnder(x, y);
+      const cell = cellUnder(x, y, true);
       if (e.pointerType !== 'mouse') game.hover = cell;
       game.tap(cell);
     }

@@ -6,7 +6,11 @@ import { EXPEDITION_ONLY, RAID_SCALE, ROOMS, type Cost, type RoomId, type UnitId
 import { groupOf, roomAt } from './sim/tower.ts';
 import { DT, SAVE_VERSION, World } from './sim/world.ts';
 import type { SavedGame } from './ui/save.ts';
-import { PLAYER, type Command, type CommandResult, type Deploy, type Team } from './sim/types.ts';
+import { PLAYER, type Cell as MapCell, type Command, type CommandResult, type Deploy, type Team, type Tower } from './sim/types.ts';
+import { cellName, compass, sectorOf } from './sim/map.ts';
+import { foundError } from './sim/commands.ts';
+import { cellOfTower } from './sim/systems/director.ts';
+import { TOWER } from './sim/defs.ts';
 import { CELL_H, CELL_W, cellRect, type Cell } from './render/layout.ts';
 import { AiController } from './ai/controller.ts';
 import { ALL_SCRIPTS, SCRIPTS, STRONGHOLD } from './ai/scripts.ts';
@@ -24,6 +28,7 @@ export const DEFAULT_MATCH: MatchConfig = { mode: 'expedition', opponent: 'rush'
 /** How a found site is announced. */
 const SITE_NAMES: Partial<Record<string, string>> = {
   cache: 'a supply cache',
+  survivors: 'survivors (they join you)',
   ruin: 'ruins (nothing left)',
   camp: 'a raider camp',
   stronghold: 'the enemy Stronghold',
@@ -44,6 +49,11 @@ export class Game {
   placing: RoomId | null = null;
   selected: Cell | null = null;
   hover: Cell | null = null;
+  /** Expedition: the map row on screen, and which of your towers you are building in (null: home). */
+  viewRow = 0;
+  private towerId: number | null = null;
+  /** Called when the view should move to a sector (the client frames the camera there). */
+  onLook: (c: MapCell) => void = () => {};
   floaters: Floater[] = [];
   toast: Toast | null = null;
   /** Real seconds since load, for animation. */
@@ -78,6 +88,8 @@ export class Game {
     this.started = true;
     this.placing = null;
     this.selected = null;
+    this.viewRow = 0;
+    this.towerId = null;
     this.floaters = [];
     this.acc = 0;
     this.lastAlert = -100;
@@ -125,6 +137,8 @@ export class Game {
     this.paused = true;
     this.placing = null;
     this.selected = null;
+    this.viewRow = 0;
+    this.towerId = null;
     this.floaters = [];
     this.acc = 0;
     this.lastAlert = -100;
@@ -141,28 +155,34 @@ export class Game {
     if (!wasOvertime && w.inOvertime) this.notify('Overtime! Both Cores are burning.', 'error');
     for (const e of w.effects) {
       if (e.tick !== w.tick - 1) continue;
+      const here = 'row' in e && e.row === this.viewRow; // floaters only where you are looking
       if (e.kind === 'discovered' && SITE_NAMES[e.site]) {
-        const where = `${e.sector < 0 ? 'to the left' : 'to the right'} (sector ${Math.abs(e.sector)})`;
+        const where = `at ${cellName({ s: e.sector, row: e.row })}`;
         if (e.site === 'stronghold') this.notify(`Stronghold found ${where}. It is awake: destroy its Core to win.`, 'error');
         else this.notify(`Scouts found ${SITE_NAMES[e.site]} ${where}.`);
+      } else if (e.kind === 'survivors') {
+        this.notify(`${e.count} survivors join you at ${cellName({ s: sectorOf(e.x), row: e.row })}. They head home.`);
+      } else if (e.kind === 'outpostLost') {
+        this.notify(`Your Outpost at ${cellName({ s: sectorOf(e.x), row: e.row })} has fallen.`, 'error');
+        if (this.towerId !== null && !this.world.towerById(this.towerId)?.rooms.some((r) => r.def === 'core')) this.towerId = null;
       } else if (e.kind === 'loot') {
-        this.float(e.x * CELL_W, -CELL_H * 1.2, e.gained);
+        if (here) this.float(e.x * CELL_W, -CELL_H * 1.2, e.gained);
         this.notify(`Cache looted: +${Math.floor(e.gained.minerals)} minerals${e.gained.gas ? `, +${Math.floor(e.gained.gas)} gas` : ''}.`);
       } else if (e.kind === 'traderMet') {
-        this.float(e.x * CELL_W, -CELL_H * 2.6, e.gained);
+        if (here) this.float(e.x * CELL_W, -CELL_H * 2.6, e.gained);
         this.notify(`The Trader welcomes you: +${e.gained.minerals} minerals, +${e.gained.gas} gas. Trading is open (tower summary).`);
       } else if (e.kind === 'warning') {
-        this.notify(`Raid from the ${e.side < 0 ? 'left' : 'right'} in ${e.seconds} s!`, 'error');
+        this.notify(`Raid on ${this.towerName(e.target)} from the ${this.raidFrom(e.from, e.target)} in ${e.seconds} s!`, 'error');
       } else if (e.kind === 'raid') {
-        this.notify(`${e.size} raiders are marching in from the ${e.side < 0 ? 'left' : 'right'}.`, 'error');
+        this.notify(`${e.size} raiders are heading for ${this.towerName(e.target)} from the ${this.raidFrom(e.from, e.target)}.`, 'error');
       } else if (e.kind === 'repelled') {
         this.notify(`Raid repelled (${e.count} so far).`);
       } else if (e.kind === 'campDestroyed') {
-        this.float(e.x * CELL_W, -CELL_H * 2.6, e.gained);
-        this.notify(`Camp destroyed: +${e.gained.minerals} minerals, and fewer raids from the ${e.x < 0 ? 'left' : 'right'}.`);
+        if (here) this.float(e.x * CELL_W, -CELL_H * 2.6, e.gained);
+        this.notify(`Camp destroyed: +${e.gained.minerals} minerals, and raids come less often.`);
       }
     }
-    if (this.time - this.lastAlert > 10 && w.effects.some((e) => e.kind === 'shot' && e.room?.x === this.tower.x && e.tick === w.tick - 1)) {
+    if (this.time - this.lastAlert > 10 && w.effects.some((e) => e.kind === 'shot' && e.team !== this.team && !!e.room && this.bases.some((t) => t.x === e.room!.x && t.row === e.row) && e.tick === w.tick - 1)) {
       this.lastAlert = this.time;
       this.notify('Your tower is under attack!', 'error');
     }
@@ -173,8 +193,49 @@ export class Game {
     return Math.min(1, this.acc / DT);
   }
 
-  get tower() {
-    return this.world.tower(this.team);
+  /** The tower you are building in: an Outpost you picked, else home. */
+  get tower(): Tower {
+    const t = this.towerId === null ? undefined : this.world.towerById(this.towerId);
+    return t && this.bases.includes(t) ? t : this.world.tower(this.team);
+  }
+
+  /** Your standing towers: home first, then Outposts. */
+  get bases(): Tower[] {
+    return this.world.bases(this.team);
+  }
+
+  /** Your tower on the row in view whose span holds axis x (cells), if any. */
+  baseAt(x: number): Tower | undefined {
+    return this.bases.find((t) => t.row === this.viewRow && x >= t.x - 0.5 && x <= t.x + TOWER.cols + 0.5);
+  }
+
+  /** Build in this tower from now on. */
+  focus(t: Tower): void {
+    if (t === this.tower) return;
+    this.towerId = t.kind === 'main' ? null : t.id;
+    this.selected = null;
+    this.placing = null;
+    this.hover = null;
+  }
+
+  /** Look at a sector (map sheet, strip). Your tower there, if any, becomes the one you build in. */
+  look(c: MapCell): void {
+    this.viewRow = c.row;
+    const t = this.bases.find((b) => b.row === c.row && sectorOf(b.x + TOWER.cols / 2) === c.s);
+    if (t) this.focus(t);
+    else if (this.tower.row !== c.row) this.selected = this.placing = null;
+    this.onLook(c);
+  }
+
+  /** "home", or "your Outpost at 2E 1N". */
+  towerName(id: number): string {
+    const t = this.world.towerById(id);
+    return !t || t.kind === 'main' ? 'home' : `your Outpost at ${cellName(cellOfTower(t))}`;
+  }
+
+  private raidFrom(from: MapCell, target: number): string {
+    const t = this.world.towerById(target);
+    return compass(t ? cellOfTower(t) : { s: 0, row: 0 }, from) || 'nearby';
   }
 
   /** Advance by real time; the sim runs on fixed ticks. */
@@ -209,6 +270,8 @@ export class Game {
   }
 
   issue(cmd: Command): CommandResult {
+    // Commands about a tower's rooms go to the tower you are building in.
+    if ('col' in cmd || cmd.type === 'setPosture' || cmd.type === 'setRally') cmd = { ...cmd, tower: cmd.tower ?? this.tower.id };
     const res = this.world.issue(cmd);
     if (!res.ok) this.notify(res.reason, 'error');
     return res;
@@ -248,7 +311,7 @@ export class Game {
     const r = roomAt(this.tower, cell.col, cell.floor);
     if (!r) return;
     const group = groupOf(this.tower, r);
-    const res = this.world.issue({ type: 'collect', team: this.team, col: cell.col, floor: cell.floor });
+    const res = this.world.issue({ type: 'collect', team: this.team, tower: this.tower.id, col: cell.col, floor: cell.floor });
     if (res.ok && res.gained) {
       const first = group[0];
       const rect = cellRect(first.col, first.floor, group.length * first.w, this.tower.x);
@@ -290,6 +353,33 @@ export class Game {
 
   send(dir: 1 | -1): void {
     if (this.issue({ type: 'sendGarrison', team: this.team, dir }).ok) this.notify(`Garrison marching ${dir < 0 ? 'left' : 'right'}.`);
+  }
+
+  /** Expedition: every unit at home (in any of your towers) travels to a sector. */
+  sendTo(c: MapCell): void {
+    if (this.issue({ type: 'sendTo', team: this.team, s: c.s, row: c.row }).ok) this.notify(`Garrison heading for ${cellName(c)}.`);
+  }
+
+  /** Expedition: rooms of the tower you are building in that are on Deploy: Rally send new units here. */
+  setRally(c: MapCell): void {
+    if (this.issue({ type: 'setRally', team: this.team, s: c.s, row: c.row }).ok) this.notify(`Rally point: ${cellName(c)}. Set a room's Deploy to Rally to use it.`);
+  }
+
+  foundError(c: MapCell): string | null {
+    return foundError(this.world, this.team, c);
+  }
+
+  /** Found an Outpost in a sector and start building in it. */
+  found(c: MapCell): boolean {
+    if (!this.issue({ type: 'found', team: this.team, s: c.s, row: c.row }).ok) return false;
+    const t = this.bases.find((b) => b.row === c.row && sectorOf(b.x + TOWER.cols / 2) === c.s);
+    this.notify(`Outpost founded at ${cellName(c)}. It shares your bank, supply and tech.`);
+    if (t) {
+      this.viewRow = c.row;
+      this.focus(t);
+      this.onLook(c);
+    }
+    return true;
   }
 
   setTrain(cell: Cell, unit: UnitId | null): void {

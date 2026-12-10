@@ -2,7 +2,7 @@
 // Usage: npm run match -- [--a rush] [--b boom] [--la sharp] [--lb sharp] [--n 50] [--all]
 import { parseArgs } from 'node:util';
 import { World } from '../src/sim/world.ts';
-import { RAID_SCALE } from '../src/sim/defs.ts';
+import { MAP, RAID_SCALE } from '../src/sim/defs.ts';
 import { AiController, stepWithAi } from '../src/ai/controller.ts';
 import { BOTS, SCRIPTS, STRONGHOLD } from '../src/ai/scripts.ts';
 import type { AiLevel } from '../src/ai/types.ts';
@@ -50,7 +50,7 @@ export function runExpedition(bot: string, level: AiLevel, seed: number, maxSeco
     repelled: d.repelled,
     raids: d.raids,
     explored: w.map!.explored.filter(Boolean).length,
-    camps: d.campsDown.left + d.campsDown.right,
+    camps: d.campsDown,
   };
 }
 
@@ -61,7 +61,7 @@ function expeditionSeries(bot: string, level: AiLevel, n: number): void {
   console.log(
     `${`${bot}/${level}`.padEnd(20)} won ${pct((r) => r.won)} (avg ${mmss(runs.filter((r) => r.won).reduce((s, r) => s + r.seconds, 0) / Math.max(1, runs.filter((r) => r.won).length))})` +
       `  alive or won at 5:00 ${pct((r) => r.won || r.seconds >= 300)}  10:00 ${pct((r) => r.won || r.seconds >= 600)}  15:00 ${pct((r) => r.won || r.seconds >= 900)}  20:00 ${pct((r) => r.survived)}` +
-      `  raids repelled ${avg((r) => r.repelled)} of ${avg((r) => r.raids)}  sectors ${avg((r) => r.explored)}/11  camps ${avg((r) => r.camps)}`,
+      `  raids repelled ${avg((r) => r.repelled)} of ${avg((r) => r.raids)}  sectors ${avg((r) => r.explored)}/${(MAP.radius * 2 + 1) * (MAP.depth * 2 + 1)}  camps ${avg((r) => r.camps)}`,
   );
 }
 

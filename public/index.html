@@ -19,6 +19,7 @@
       <div class="spacer"></div>
       <div class="res clock" id="clock">0:00</div>
       <button id="posture" title="Posture">Army</button>
+      <button id="map-btn" title="Map (M)" hidden>Map</button>
       <button id="tech-btn" title="Tech tree (T)">Tech</button>
       <button id="pause" title="Pause (Space)">❚❚</button>
       <button id="speed" title="Speed (− / +)">1×</button>
@@ -63,6 +64,15 @@
       </div>
     </div>
 
+    <div id="map">
+      <div class="sheet">
+        <h2>Map <small>north is up · ⌂ your towers · numbers are your units</small></h2>
+        <div id="map-grid"></div>
+        <div id="map-info"></div>
+        <div class="acts close"><button id="map-close">Close</button></div>
+      </div>
+    </div>
+
     <div id="tech">
       <div class="sheet">
         <h2>Tech tree <small>lines show what each room unlocks</small></h2>
@@ -86,14 +96,18 @@
           Cannon…). Locked buttons say what they need; the <b>Tech</b> button (T) shows the whole tree.</p>
         <p><b>Expedition:</b> one tower in fogged country. <b>Goal: find and destroy the hidden Stronghold.</b> It sleeps
           until your scouts find it, then sends its own units at you.
-          <b>Raids</b> start at 2:30 and come from the left or right; you get a warning, and a red arrow on the sector
-          strip shows the side. Units set to <b>Home</b> garrison the tower. <b>Gun Nests</b> (ground) and <b>Flak</b> (air)
-          shoot from the outermost room of a floor. A Barracks set to <b>Deploy Left/Right</b> sends units out to explore;
-          <b>Send</b> marches the whole garrison out as a group. Destroying a <b>raider camp</b> pays 200 minerals and
-          slows raids from that side. Reach the <b>Trader</b> for a gift, then swap minerals and gas from the tower summary.</p>
+          The country is a <b>grid</b>: you look at one east-west row at a time; the strip at the bottom is that row (tap a
+          sector to look there, <b>▲ / ▼</b> to change row). The <b>Map</b> (M) shows everything: pick a sector to
+          <b>Send</b> your garrison there, set a <b>Rally</b> point for rooms on Deploy: Rally, or found an
+          <b>Outpost</b> (300 ◆, one of your units must be standing there). Outposts are full towers that share your bank,
+          supply and tech; tap one to build in it. Units see one sector around them.
+          <b>Raids</b> start at 2:30 and can come from any direction, at home or an Outpost; you get a warning.
+          <b>Gun Nests</b> (ground) and <b>Flak</b> (air) shoot from the outermost room of a floor. Destroying a
+          <b>raider camp</b> pays 200 minerals and slows the raids. <b>Survivors</b> join you. Reach the <b>Trader</b> for
+          a gift, then swap minerals and gas from the tower summary.</p>
         <ul>
           <li><b>Tap / click</b> a room: select (and collect)</li>
-          <li><b>Drag</b>: pan · <b>Pinch / wheel</b>: zoom · <b>⌖ / F</b>: tower → field → enemy</li>
+          <li><b>Drag</b>: pan · <b>Pinch / wheel</b>: zoom · <b>⌖ / F</b>: your tower → whole row · <b>M</b>: map · <b>T</b>: tech</li>
           <li><b>1–8</b>: pick a room · <b>Esc / right-click</b>: cancel</li>
           <li><b>Army / Build</b> (top bar, <b>B</b>): Build pauses all unit training so you can save for rooms</li>
           <li><b>Space</b>: pause · <b>− / +</b>: speed · <b>Del</b>: demolish · <b>`</b>: debug</li>

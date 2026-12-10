@@ -1,12 +1,27 @@
 /** The only way to change the world. Player input, AI and (later) the network all come through here. */
 import { roomLocked, unitLocked } from './tech.ts';
-import { ECON, ROOMS, TRADE, UNITS, type Cost } from './defs.ts';
+import { ECON, OUTPOST, ROOMS, TOWER, TRADE, UNITS, type Cost } from './defs.ts';
+import { cellIndex, inMap, sectorOf, siteAt } from './map.ts';
 import { tradeOffer } from './systems/explore.ts';
 import { buildCost, canAfford, defaultDeploy, groupOf, placeRoom, placementError, removalError, removeRoom, roomAt } from './tower.ts';
-import type { Command, CommandResult, Room } from './types.ts';
+import type { Cell, Command, CommandResult, Room, Team } from './types.ts';
 import type { World } from './world.ts';
 
 const fail = (reason: string): CommandResult => ({ ok: false, reason });
+
+/** Why an Outpost can't be founded in a sector right now (null if it can). Also used by the map sheet. */
+export function foundError(w: World, team: Team, c: Cell): string | null {
+  const m = w.map;
+  if (!m || !inMap(m, c.s, c.row)) return 'No such sector';
+  const site = siteAt(m, c.s, c.row)!;
+  if (!m.explored[cellIndex(m, c.s, c.row)] || !site.discovered) return 'Explore that sector first';
+  if (w.towers.some((t) => t.row === c.row && sectorOf(t.x + TOWER.cols / 2) === c.s)) return 'There is already a tower there';
+  if (!OUTPOST.on.includes(site.kind)) return 'Can’t build there';
+  if ((site.kind === 'cache' || site.kind === 'survivors') && !site.claimed) return 'Something is still there: reach its centre first';
+  if (!w.units.some((u) => u.team === team && u.hp > 0 && !u.crossing && u.row === c.row && sectorOf(u.x) === c.s)) return 'One of your units must be standing there';
+  if (!canAfford(w.tower(team).bank, OUTPOST.cost)) return 'Not enough minerals';
+  return null;
+}
 
 /** Cost of a production room's unfinished job (refunded when the job is dropped). */
 const jobRefund = (r: Room): Cost => (r.job ? { ...UNITS[r.job.unit].cost } : { minerals: 0, gas: 0 });
@@ -28,6 +43,26 @@ export function applyCommand(w: World, cmd: Command): CommandResult {
     home.bank.minerals += offer.minerals;
     return { ok: true, gained: { minerals: offer.minerals, gas: 0 } };
   }
+  if (cmd.type === 'sendTo') {
+    if (!w.map || !inMap(w.map, cmd.s, cmd.row)) return fail('No such sector');
+    let n = 0;
+    for (const u of w.units) {
+      if (u.team !== cmd.team || u.home === null || u.order !== (cmd.who === 'out' ? 'goto' : 'garrison')) continue;
+      u.order = 'goto';
+      u.dest = { s: cmd.s, row: cmd.row };
+      n++;
+    }
+    return n ? { ok: true } : fail(cmd.who === 'out' ? 'No units out' : 'No units at home');
+  }
+  if (cmd.type === 'found') {
+    const err = foundError(w, cmd.team, { s: cmd.s, row: cmd.row });
+    if (err) return fail(err);
+    const bank = w.tower(cmd.team).bank;
+    bank.minerals -= OUTPOST.cost.minerals;
+    bank.gas -= OUTPOST.cost.gas;
+    w.addOutpost(cmd.team, { s: cmd.s, row: cmd.row });
+    return { ok: true };
+  }
   if (cmd.type === 'keepPlaying') {
     if (!w.map || w.winner !== cmd.team || cmd.team !== 0) return fail('Nothing to continue');
     w.keepPlaying();
@@ -36,7 +71,12 @@ export function applyCommand(w: World, cmd: Command): CommandResult {
   const t = cmd.tower == null ? w.towers.find((x) => x.team === cmd.team && x.kind === 'main') : w.towerById(cmd.tower);
   if (!t) return fail(cmd.tower == null ? 'No such team' : 'No such tower');
   if (t.team !== cmd.team) return fail('Not your tower');
-  if (t.kind === 'main' && !t.rooms.some((r) => r.def === 'core')) return fail('That tower has fallen');
+  if ((t.kind === 'main' || t.kind === 'outpost') && !t.rooms.some((r) => r.def === 'core')) return fail('That tower has fallen');
+  if (cmd.type === 'setRally') {
+    if (!w.map || !inMap(w.map, cmd.s, cmd.row)) return fail('No such sector');
+    t.rally = { s: cmd.s, row: cmd.row };
+    return { ok: true };
+  }
 
   switch (cmd.type) {
     case 'build': {
@@ -130,7 +170,8 @@ export function applyCommand(w: World, cmd: Command): CommandResult {
     case 'setDeploy': {
       const r = roomAt(t, cmd.col, cmd.floor);
       if (!r || !ROOMS[r.def].trains) return fail('This room doesn’t train units');
-      if (!['home', 'left', 'right'].includes(cmd.deploy)) return fail('Unknown deploy');
+      if (!['home', 'left', 'right', 'rally'].includes(cmd.deploy)) return fail('Unknown deploy');
+      if (cmd.deploy === 'rally' && !w.map) return fail('No map to rally on');
       if ((r.deploy ?? defaultDeploy(t)) === cmd.deploy) return fail('Already set');
       r.deploy = cmd.deploy;
       return { ok: true };

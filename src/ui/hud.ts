@@ -4,7 +4,10 @@ import { tradeOffer } from '../sim/systems/explore.ts';
 import { recordRun, runStats } from './runs.ts';
 import { roomLocked, unitLocked } from '../sim/tech.ts';
 import { TechTree } from './techtree.ts';
-import { bufferCap, canAfford, coreOf, defaultDeploy, groupOf, mergeGroups, openSidesAt, removalError, roomAt, roomRate, supplyMax } from '../sim/tower.ts';
+import { MapSheet } from './mapsheet.ts';
+import { cellName } from '../sim/map.ts';
+import { cellOfTower } from '../sim/systems/director.ts';
+import { bufferCap, canAfford, coreOf, defaultDeploy, groupOf, mergeGroups, openSidesAt, removalError, roomAt, roomRate } from '../sim/tower.ts';
 import { DEFAULT_MATCH, type Game, type GameMode, type MatchConfig } from '../game.ts';
 import { SCRIPTS } from '../ai/scripts.ts';
 import type { AiLevel } from '../ai/types.ts';
@@ -31,10 +34,12 @@ export class Hud {
   private panelKey = '';
   private readonly game: Game;
   private readonly tech: TechTree;
+  private readonly map: MapSheet;
 
   constructor(game: Game) {
     this.game = game;
     this.tech = new TechTree(game);
+    this.map = new MapSheet(game);
     for (const id of PALETTE) {
       const d = ROOMS[id];
       const b = document.createElement('button');
@@ -64,6 +69,7 @@ export class Hud {
       if (act === 'sell-gas') return game.trade('gas');
       if (act === 'send-left') return game.send(-1);
       if (act === 'send-right') return game.send(1);
+      if (act === 'map') return this.map.toggle(true);
       const s = game.selected;
       if (!act || !s) return;
       if (act.startsWith('deploy:')) game.setDeploy(s, act.slice(7) as Deploy);
@@ -186,7 +192,8 @@ export class Hud {
     const t = g.tower;
     set(this.minerals, String(Math.floor(t.bank.minerals)));
     set(this.gas, String(Math.floor(t.bank.gas)));
-    set(this.supply, `${g.world.supplyUsed(g.team)}/${supplyMax(t)}`);
+    set(this.supply, `${g.world.supplyUsed(g.team)}/${g.world.supplyCap(t)}`);
+    this.map.update();
     const s = Math.floor(g.world.seconds);
     set(this.clock, `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
     this.clock.classList.toggle('overtime', g.world.inOvertime);
@@ -285,13 +292,13 @@ export class Hud {
       if (grp.reduce((a, m) => a + m.buffer, 0) >= bufferCap(roomRate(t, grp[0])) * grp.length * 0.5) ready++;
     }
     const used = g.world.supplyUsed(g.team);
-    const max = supplyMax(t);
+    const max = g.world.supplyCap(t);
     const counts = new Map<string, number>();
     for (const u of g.world.units) if (u.team === g.team) counts.set(u.def, (counts.get(u.def) ?? 0) + 1);
     const army = [...counts].map(([id, n]) => `${n} ${UNITS[id as UnitId].name}${n > 1 ? 's' : ''}`).join(', ') || 'none';
     const has = (def: string) => t.rooms.some((r) => r.def === def);
     const exp = !!g.world.map;
-    const out = g.world.units.filter((u) => u.team === g.team && u.order === 'march').length;
+    const out = g.world.units.filter((u) => u.team === g.team && u.order !== 'garrison').length;
     const home = g.world.units.filter((u) => u.team === g.team && u.order === 'garrison').length;
     const explored = g.world.map ? g.world.map.explored.filter(Boolean).length : 0;
     const hint = t.posture === 'build' && has('barracks')
@@ -305,12 +312,12 @@ export class Hud {
           : t.rooms.some((r) => ROOMS[r.def].trains && r.built && !r.job && r.train) && used >= max - 1
             ? 'Supply is full: build Quarters.'
             : exp && out === 0 && home > 0
-              ? 'Send the garrison out, or set a Barracks to Deploy Left/Right, to explore.'
+              ? 'Open the Map (M) and send the garrison somewhere to explore.'
               : 'Tap a room for details.';
     const rate = (n: number) => n.toFixed(1);
     const html = `
       <div class="info">
-        <div class="head" style="--room:#4b516e"><b>Your tower</b></div>
+        <div class="head" style="--room:#4b516e"><b>${t.kind === 'outpost' ? `Outpost at ${cellName(cellOfTower(t))}` : 'Your tower'}</b>${g.bases.length > 1 ? ` <span class="dim">(${g.bases.length} towers)</span>` : ''}</div>
         <p><i class="m">◆</i> ${rate(full.minerals)}/s <span class="dim">(${rate(untapped.minerals)} untapped)</span></p>
         ${full.gas > 0 ? `<p><i class="g">▲</i> ${rate(full.gas)}/s <span class="dim">(${rate(untapped.gas)} untapped)</span></p>` : ''}
       </div>
@@ -335,9 +342,8 @@ export class Hud {
       }${
         exp
           ? `<div class="acts orders">
-              <button data-act="send-left" title="March every unit at home to the left">◀ Send</button>
+              <button data-act="map" title="The whole map: send units, set a rally point, found an Outpost (M)">Map…</button>
               <button data-act="recall" title="Every unit comes home">Recall</button>
-              <button data-act="send-right" title="March every unit at home to the right">Send ▶</button>
             </div>`
           : ''
       }</div>`;
@@ -345,7 +351,7 @@ export class Hud {
     const el = this.panel.querySelector('.sum-text')!;
     if (el.innerHTML !== html) el.innerHTML = html;
     for (const b of this.panel.querySelectorAll<HTMLButtonElement>('.orders button')) {
-      b.disabled = b.dataset.act === 'recall' ? out === 0 : home === 0;
+      if (b.dataset.act === 'recall') b.disabled = out === 0;
     }
     if (trading) {
       const offer = tradeOffer(g.world.trade!.rate);
@@ -417,7 +423,9 @@ export class Hud {
       if (g.tower.front === 'both') {
         const dep = r.deploy ?? defaultDeploy(g.tower);
         const opt = (id: Deploy, label: string) => `<button data-act="deploy:${id}" class="${dep === id ? 'on' : ''}">${label}</button>`;
-        deployHtml = `<p class="sub">Deploy new units</p><div class="acts deploy">${opt('left', '◀ Left')}${opt('home', 'Home')}${opt('right', 'Right ▶')}</div>`;
+        deployHtml = g.world.map
+          ? `<p class="sub">Deploy new units</p><div class="acts deploy">${opt('home', 'Home')}${opt('rally', `Rally${g.tower.rally ? ` (${cellName(g.tower.rally)})` : ''}`)}</div>`
+          : `<p class="sub">Deploy new units</p><div class="acts deploy">${opt('left', '◀ Left')}${opt('home', 'Home')}${opt('right', 'Right ▶')}</div>`;
       }
     }
     if (r.built && r.hp < d.hp && d.hp > 0) lines.push(`Damaged: ${Math.ceil(r.hp)} / ${d.hp} HP`);
@@ -430,7 +438,7 @@ export class Hud {
     // replaced a button between mousedown and mouseup, which swallowed clicks.
     const linesHtml = lines.map((l) => `<p>${l}</p>`).join('');
     const locks = (d.trains ?? []).map((id) => unitLocked(g.world, g.team, id));
-    const key = JSON.stringify([r.id, r.built, removeErr, canCollect, group.length, r.train, r.deploy, g.tower.posture, locks]);
+    const key = JSON.stringify([r.id, r.built, removeErr, canCollect, group.length, r.train, r.deploy, g.tower.posture, locks, g.tower.rally, g.tower.id]);
     if (key === this.panelKey) {
       this.setLines(linesHtml);
       return;

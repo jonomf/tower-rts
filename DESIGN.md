@@ -93,26 +93,38 @@ By default the AI stops training to save for the next build (`saves: false` turn
 rules fire when they hold and are affordable (`supplyCapped`, `bankOver`), and `rebuild` restores destroyed rooms.
 Levels: Relaxed never taps (40% producer income); Steady taps every 90 s (about 70%); Sharp taps every 3 s. It's the same shape the player-automation tie-in will use later.
 
-## Expedition (P3 built; design and raid table in docs/expedition.md)
-- One home tower centred on x = 0, open on both sides, Core in columns 3–4. The map is 11 sectors of 14 cells (−5..5).
-- Sites per seed: Empty, Cache, Ruin, Camp, plus one Stronghold (distance 3–5) and one Trader (2–4); the last two are
-  markers only until P4.
-- Fog: sectors −1..1 start explored. A player unit entering a sector explores it and finds its site. You see sectors
-  holding your units or tower, and their neighbours; hostile units elsewhere are hidden.
+## Expedition (design and raid table in docs/expedition.md; the grid is P6 in .plan)
+- **The map is a grid**: 9 columns (west 4 … east 4) by 7 rows (south 3 … north 3) of sectors, each 14 cells wide.
+  Every row is its own east-west road, drawn side-on like home; you look at one row at a time. Home is the middle
+  sector. Units change row at a sector's crossroads (5.5 cells either side of its centre): a north-south walk of one
+  sector, during which they can't fight or be hit. Units on different rows never meet.
+- Sites per seed: Empty, Cache, Ruin, Camp (at most 7), **Survivors**, plus one Stronghold and one Trader, each 4–6
+  steps from home (east-west plus north-south). A Cache is always within 2 steps; no Camp next to home.
+- Fog: home and its four neighbours start explored. **A unit sees its own sector and the four next to it**: their
+  terrain is explored and their sites found. You see hostile units only in sectors next to your units or towers.
 - Caches: the first of your units to reach the centre loots it (150–300 minerals, sometimes gas; more the farther out).
-- Each Barracks/Hangar has **Deploy: Left / Home / Right** (default Home). Home units garrison the tower: they fight
-  hostiles within half a sector of home, then walk back. Left/Right units march, fight, attack camps, and hold at the
-  map's last sector. **Recall** brings every unit home; **Send ◀ / ▶** marches the garrison out.
-- **Raids**: the first launches at 2:30, then every 55–90 s, from the left or right (never three running from one side).
-  A warning comes 12 s before launch. Squads start at 3–5 Troopers and grow; Bruisers from 5:00, Flyers from 9:00.
-  Raiders start at the nearest living Camp on that side, or at the map edge, and arrive together.
+  **Survivors**: the first unit to reach them gets 2 free Troopers, who walk home and garrison it.
+- **Orders**, from the **Map** sheet (M): pick a sector, then **Send** (every unit at home goes there; it attacks a
+  hostile tower there, else holds the sector), **Rally** (that tower's rooms on **Deploy: Rally** send new units
+  there), **Look**, or **Outpost**. **Recall** brings every unit home. Each Barracks/Hangar deploys **Home** (default,
+  the garrison) or **Rally**.
+- **Outposts**: 300 ◆, in an explored sector with no tower, where one of your units is standing (a Cache must be
+  looted, a Camp destroyed, Survivors met first). A full tower with a Core in the middle, open on both sides. Your
+  towers share one bank, one supply pool (supply cap is the sum of every tower's) and the tech tree. Tap a tower on
+  screen, or Look at it on the map, to build in it. If an Outpost's Core falls it becomes rubble and its units belong
+  to home; the run goes on. Losing the home Core ends it.
+- **Raids**: the first launches at 2:30, then every 55–90 s. Each picks a target (home, or an Outpost; home twice as
+  likely) and an origin: any living Camp (weight 2) or one of the four map edges in line with the target (weight 1),
+  never three running from one place. A warning comes 12 s before launch (the toast names the target and compass
+  direction; the origin is outlined on the map and the strip's ▲/▼ turn red). Squads start at 3–5 Troopers and grow;
+  Bruisers from 5:00, Flyers from 9:00. They arrive together; if their target has fallen they go for your nearest tower.
   Difficulty scales squad size (Relaxed ×0.7, Steady ×1, Sharp ×1.3).
 - **Camps**: wall, Camp core (600 hp), wall. Destroying the core removes the camp, pays 200 minerals, and adds 15 s to
-  raid intervals on that side.
+  raid intervals (half that per Camp since P6: they all share one schedule).
 - **Gun Nest** (100 ◆; 16 dmg/s to ground units within 3 cells) and **Flak** (100 ◆ 50 ▲; 20 dmg/s to air within
   4 cells) must be the outermost room on their floor and cover the face(s) they have a clear line to.
 - **Stronghold**: a full hostile tower, hidden until a scout finds its sector. It only builds economy until then; once
-  found it builds three Barracks and sends Troopers at you (AI difficulty from the menu). No Gun Nest.
+  found it builds three Barracks and sends Troopers to your home (AI difficulty from the menu). No Gun Nest.
 - **Trader**: a neutral post nobody attacks. The first unit to reach it brings home 150 ◆ and 50 ▲ and unlocks trading
   from the tower summary: 100 ◆ → about 40 ▲, or 50 ▲ → about 80 ◆ (the rate drifts ±20% each minute).
 - You win by destroying the Stronghold's Core and lose when your Core falls. No overtime. A win doesn't end the run:

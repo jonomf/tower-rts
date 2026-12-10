@@ -1,4 +1,6 @@
 import { CAMP_LAYOUT, ECON, LANE, OVERTIME, RAIDS, TOWER, TRADER_LAYOUT, UNITS, type RoomId, type UnitId } from './defs.ts';
+import { supplyMax } from './tower.ts';
+import type { Cell } from './types.ts';
 import { applyCommand } from './commands.ts';
 import { Rng, fnv1a } from './rng.ts';
 import { constructionSystem, economySystem } from './systems/economy.ts';
@@ -32,6 +34,9 @@ export type WorldOptions = {
   mode: 'skirmish' | 'expedition';
   /** Expedition difficulty: multiplies raid squad sizes (RAID_SCALE in defs.ts). */
   raidScale: number;
+  /** Expedition map size, in sectors each side of home (defaults: MAP.radius, MAP.depth). depth 0 is a single road. */
+  mapRadius?: number;
+  mapDepth?: number;
   /** Tests and sandboxes: ignore the tech tree's `requires` (everything is unlocked). */
   freeTech: boolean;
 };
@@ -55,7 +60,7 @@ export type LoggedCommand = { tick: number; cmd: Command };
  * Everything needed to resume a world exactly (save games). Plain JSON. Bump SAVE_VERSION whenever the shape of any
  * sim state type changes (Tower, Room, Unit, WorldMap, options...), so old saves are discarded instead of misread.
  */
-export const SAVE_VERSION = 7;
+export const SAVE_VERSION = 8;
 export type WorldSnapshot = {
   version: number;
   options: WorldOptions;
@@ -105,14 +110,16 @@ export class World {
     if (this.options.mode === 'expedition') {
       this.options.teams = [0];
       this.addTower(0, EXPEDITION_HOME);
-      this.map = generateMap(this.options.seed);
+      this.map = generateMap(this.options.seed, this.options.mapRadius, this.options.mapDepth);
       for (const site of this.map.sites) {
-        if (site.kind === 'camp') this.addCamp(site.sector);
-        if (site.kind === 'trader') this.addSmall(2, 'trader', site.sector, TRADER_LAYOUT);
+        if (site.kind === 'camp') this.addCamp(site.sector, site.row);
+        if (site.kind === 'trader') this.addSmall(2, 'trader', site.sector, site.row, TRADER_LAYOUT);
         // The Stronghold: a full hostile tower facing home, Core at its back. An AiController runs it (see Game).
+        // Its units rally on the player's home.
         if (site.kind === 'stronghold') {
           const right = site.sector > 0;
-          this.addTower(1, { x: sectorCenter(site.sector) - TOWER.cols / 2, front: right ? 'left' : 'right', coreCol: right ? TOWER.cols - 2 : 0 });
+          const t = this.addTower(1, { x: sectorCenter(site.sector) - TOWER.cols / 2, row: site.row, front: right ? 'left' : 'right', coreCol: right ? TOWER.cols - 2 : 0 });
+          t.rally = { s: 0, row: 0 };
         }
       }
       this.director = createDirector(this);
@@ -150,6 +157,8 @@ export class World {
     w.rng.state = s.rng;
     w.nextId = s.nextId;
     w.towers.splice(0, w.towers.length, ...s.towers);
+    // Outposts share their team's home bank: one object again after the copy.
+    for (const t of w.towers) if (t.kind === 'outpost') t.bank = w.tower(t.team).bank;
     (w as { map: WorldMap | null }).map = s.map;
     w.director = s.director;
     w.trade = s.trade;
@@ -177,13 +186,13 @@ export class World {
   }
 
   /** A raider camp (team 1) centred in a sector: a small tower that never builds. */
-  addCamp(sector: number): Tower {
-    return this.addSmall(1, 'camp', sector, CAMP_LAYOUT);
+  addCamp(sector: number, row = 0): Tower {
+    return this.addSmall(1, 'camp', sector, row, CAMP_LAYOUT);
   }
 
   /** A small preset tower (camp or trading post) centred in a sector. */
-  private addSmall(team: Team, kind: 'camp' | 'trader', sector: number, layout: (RoomId | null)[][]): Tower {
-    const t = createTower(this.newId(), team, { x: sectorCenter(sector) - TOWER.cols / 2, front: 'both', coreCol: 2 });
+  private addSmall(team: Team, kind: 'camp' | 'trader', sector: number, row: number, layout: (RoomId | null)[][]): Tower {
+    const t = createTower(this.newId(), team, { x: sectorCenter(sector) - TOWER.cols / 2, row, front: 'both', coreCol: 2 });
     t.kind = kind;
     t.bank = { minerals: 0, gas: 0 };
     layout.forEach((row, floor) =>
@@ -257,11 +266,52 @@ export class World {
 
   /** Supply in use by a tower: its living units plus units it is training. A team's number means its home tower. */
   supplyUsed(of: Team | Tower): number {
-    const t = typeof of === 'number' ? this.tower(of) : of;
     let s = 0;
-    for (const u of this.units) if (u.home === t.id) s += UNITS[u.def].supply;
-    for (const r of t.rooms) if (r.job) s += UNITS[r.job.unit].supply;
+    for (const t of this.bases(of)) {
+      for (const u of this.units) if (u.home === t.id) s += UNITS[u.def].supply;
+      for (const r of t.rooms) if (r.job) s += UNITS[r.job.unit].supply;
+    }
     return s;
+  }
+
+  /** Supply cap shared by a tower and its team's other bases. */
+  supplyCap(of: Team | Tower): number {
+    return this.bases(of).reduce((s, t) => s + supplyMax(t), 0);
+  }
+
+  /**
+   * The towers that pool supply (and bank, and tech) with this one: a team's home and its standing Outposts.
+   * Any other tower (a camp, the trading post, a fallen Outpost) is on its own.
+   */
+  bases(of: Team | Tower): Tower[] {
+    const t = typeof of === 'number' ? this.tower(of) : of;
+    const base = (x: Tower) => x.kind === 'main' || (x.kind === 'outpost' && !!coreOf(x));
+    return base(t) ? this.towers.filter((x) => x.team === t.team && base(x)) : [t];
+  }
+
+  /**
+   * Found an Outpost (Expedition): a second full tower for `team`, centred in a sector. It shares the home tower's
+   * bank (the same object), supply and tech. Losing its Core turns it to rubble; it does not end the game.
+   */
+  addOutpost(team: Team, cell: Cell): Tower {
+    const t = createTower(this.newId(), team, { x: sectorCenter(cell.s) - TOWER.cols / 2, row: cell.row, front: 'both', coreCol: TOWER.cols / 2 - 1 });
+    t.kind = 'outpost';
+    t.bank = this.tower(team).bank;
+    placeRoom(t, this.newId(), 'core', t.coreCol, 0, true);
+    this.towers.push(t);
+    return t;
+  }
+
+  /** An Outpost whose Core fell: every room becomes rubble and its units now belong to the home tower. */
+  private loseOutpost(t: Tower): void {
+    for (const r of [...t.rooms]) {
+      if (r.def === 'rubble') continue;
+      removeRoom(t, r);
+      placeRoom(t, this.newId(), 'rubble', r.col, r.floor, true);
+    }
+    const home = this.tower(t.team);
+    for (const u of this.units) if (u.home === t.id) u.home = home.id;
+    this.effects.push({ kind: 'outpostLost', tick: this.tick, x: t.x + TOWER.cols / 2, row: t.row });
   }
 
   /**
@@ -272,7 +322,10 @@ export class World {
    */
   spawnUnit(def: UnitId, team: Team, floor: number, from: Tower = this.tower(team), deploy?: Deploy): Unit {
     const d = UNITS[def];
-    const side = deploy === 'left' || deploy === 'right' ? deploy : exitSide(from);
+    // Rally: leave by the face on the way to the rally sector (the tower's own sector if none is set).
+    const own: Cell = { s: sectorOf(from.x + TOWER.cols / 2), row: from.row };
+    const dest = deploy === 'rally' ? (from.rally ?? own) : null;
+    const side = deploy === 'left' || deploy === 'right' ? deploy : dest ? (dest.s < own.s ? 'left' : 'right') : exitSide(from);
     const x = deploy === 'home' ? from.x + TOWER.cols / 2 : faceOf(from, side);
     const u: Unit = {
       id: this.newId(),
@@ -280,9 +333,12 @@ export class World {
       team,
       x,
       px: x,
+      row: from.row,
       dir: side === 'right' ? 1 : -1,
+      dest,
+      crossing: null,
       home: from.team === team ? from.id : null,
-      order: deploy === 'home' ? 'garrison' : 'march',
+      order: deploy === 'home' ? 'garrison' : dest ? 'goto' : 'march',
       alt: d.air ? floor + 0.5 : 0,
       depth: this.rng.next(),
       hp: d.hp,
@@ -295,8 +351,8 @@ export class World {
     return u;
   }
 
-  /** A raider (team 1, no home) appears at `x`, marching in `dir`. */
-  spawnRaider(def: UnitId, x: number, dir: 1 | -1, raid: number, pace: number): Unit {
+  /** A raider (team 1, no home) appears at `x` on `row`, bound for the sector `dest`. */
+  spawnRaider(def: UnitId, x: number, row: number, dest: Cell, raid: number, pace: number): Unit {
     const d = UNITS[def];
     const u: Unit = {
       id: this.newId(),
@@ -304,9 +360,12 @@ export class World {
       team: 1,
       x,
       px: x,
-      dir,
+      row,
+      dir: sectorCenter(dest.s) < x ? -1 : 1,
+      dest,
+      crossing: null,
       home: null,
-      order: 'march',
+      order: 'goto',
       alt: d.air ? RAIDS.flyerAlt : 0,
       depth: this.rng.next(),
       hp: d.hp,
@@ -342,9 +401,10 @@ export class World {
     if (room.hp <= 0) return;
     room.hp -= amount;
     if (room.hp > 0) return;
-    this.effects.push({ kind: 'destroyed', tick: this.tick, team: t.team, x: t.x, col: room.col, floor: room.floor });
+    this.effects.push({ kind: 'destroyed', tick: this.tick, team: t.team, x: t.x, row: t.row, col: room.col, floor: room.floor });
     removeRoom(t, room);
     if (room.def === 'campCore') return this.destroyCamp(t);
+    if (room.def === 'core' && t.kind === 'outpost') return this.loseOutpost(t);
     if (room.def === 'core') {
       // A side's Core falling ends the game. (A neutral tower's Core just becomes rubble.)
       const winner = opponent(t.team);
@@ -362,7 +422,7 @@ export class World {
     this.towers.splice(this.towers.indexOf(t), 1);
     const centre = t.x + TOWER.cols / 2;
     const sector = sectorOf(centre);
-    const site = this.map && siteAt(this.map, sector);
+    const site = this.map && siteAt(this.map, sector, t.row);
     if (site) site.claimed = true;
     const gained = { minerals: RAIDS.campLoot, gas: 0 };
     const home = this.towers.find((x) => x.team === 0 && x.kind === 'main');
@@ -370,8 +430,8 @@ export class World {
       home.bank.minerals += gained.minerals;
       home.income.minerals += gained.minerals;
     }
-    if (this.director) this.director.campsDown[centre < 0 ? 'left' : 'right']++;
-    this.effects.push({ kind: 'campDestroyed', tick: this.tick, x: centre, sector, gained });
+    if (this.director) this.director.campsDown++;
+    this.effects.push({ kind: 'campDestroyed', tick: this.tick, x: centre, row: t.row, sector, gained });
   }
 
   stepSeconds(s: number): void {
